@@ -379,15 +379,25 @@ mod tests {
         }
         let mut guest = guest.expect("the domain didn't answer");
         eprintln!("e4mc-test: guest connected, sending the handshake");
-        guest.write_all(&handshake).unwrap();
-        let mut buffer = vec![0u8; handshake.len()];
+        guest.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        guest.set_write_timeout(Some(Duration::from_secs(20))).unwrap();
+        // Login packets, not just the handshake: the relay admission guard
+        // waits for the username before it connects to the world.
+        let name = b"CSProbe";
+        let mut body = vec![0, name.len() as u8];
+        body.extend_from_slice(name);
+        body.extend_from_slice(&[0; 16]);
+        let mut login = vec![body.len() as u8];
+        login.extend_from_slice(&body);
+        let mut opening = handshake.clone();
+        opening.extend_from_slice(&login);
+        guest.write_all(&opening).unwrap();
+        let mut buffer = vec![0u8; opening.len()];
         lan.set_nonblocking(false).unwrap();
         let (mut world, _) = lan.accept().unwrap();
+        world.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
         world.read_exact(&mut buffer).unwrap();
-        assert_eq!(
-            buffer, handshake,
-            "the relay must forward the handshake verbatim"
-        );
+        assert_eq!(buffer, opening, "the relay must forward the opening verbatim");
         eprintln!("e4mc-test: handshake reached the world, playing bytes...");
         guest.write_all(b"hello").unwrap();
         let mut rest = [0u8; 5];
@@ -399,9 +409,9 @@ mod tests {
         assert_eq!(&back, b"world");
         assert_eq!(publish.sessions(), 1);
 
-        // Stopping ends the session: the guest's stream closes.
-        publish.stop();
-        eprintln!("e4mc-test: stopped, waiting for the guest's EOF...");
+        assert_eq!(publish.guest_names(), ["CSProbe"]);
+        assert_eq!(publish.kick("csprobe"), 1);
+        eprintln!("e4mc-test: guest kicked, waiting for EOF...");
         guest
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
@@ -414,5 +424,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(publish.sessions(), 0);
+        publish.stop();
     }
 }

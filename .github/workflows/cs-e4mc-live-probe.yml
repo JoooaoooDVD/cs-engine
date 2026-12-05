@@ -1,0 +1,18 @@
+name: CS e4mc real-relay probe
+on:
+  push:
+    branches: [cs-e4mc-live-probe]
+permissions:
+  contents: read
+jobs:
+  relay:
+    name: Real relay, fake local world, guest and kick
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Open temporary e4mc tunnel and exchange test bytes
+        run: timeout 120s cargo test -p horizon-e4mc --locked the_relay_publishes_and_serves_a_guest_end_to_end -- --ignored --nocapture
