@@ -81,6 +81,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cs-engine-host-tests
+      - name: Prepare pinned content compatibility test data
+        run: |
+          curl -fsSL -o /tmp/cs-mod-engine-data.zip https://github.com/JoooaoooDVD/cs-engine/releases/download/cs-engine-latest/engine-data.zip
+          echo '26a9f29f927aa061256537e0b49c893606898ab0e14b05d5cd5bf6ce757288eb  /tmp/cs-mod-engine-data.zip' | sha256sum -c -
+          mkdir -p /tmp/cs-mod-probe/data/minecraft/recipe
+          unzip -q /tmp/cs-mod-engine-data.zip -d /tmp/cs-mod-probe
       - name: cargo test
         run: |
           python3 -m unittest discover -s tests -p test_cs_native_registry_fallback.py
@@ -90,8 +96,9 @@ jobs:
           cargo test -p horizon-e4mc --lib -- opening_tests
           cargo test -p horizon-client-render --lib graphics
           cargo test -p horizon-client-render --lib smod_catalog
-          CS_CATALOG_LIVE_TEST=1 cargo test -p horizon-client --no-default-features --bin horizon-client game::smod_catalog::tests
+          CS_CATALOG_LIVE_TEST=1 CS_MOD_TEST_RESOURCES=/tmp/cs-mod-probe cargo test -p horizon-client --no-default-features --bin horizon-client game::smod_catalog::tests
           cargo test -p horizon-client-render --lib gfx::upload_budget
+          cargo test -p horizon-mods --features sunrise-registry --lib sunrise_content::tests
           cargo test -p horizon-mods --features sunrise-registry --lib sunrise_registry::tests
           cargo test -p horizon-mods --features sunrise-registry --lib smod_inspect::tests
           cargo test -p horizon-client --no-default-features --lib perf_overlay::tests

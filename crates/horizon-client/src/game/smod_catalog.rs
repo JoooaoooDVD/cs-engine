@@ -154,6 +154,40 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// End-to-end *content-only* probe, using real signed package bytes and
+    /// the game's resource overlay and cooking recipe loader. No native code.
+    #[test]
+    fn sunrise_recipe_content_in_real_cs_loader() {
+        let Some(root) = std::env::var_os("CS_MOD_TEST_RESOURCES") else { return; };
+        let root = std::path::PathBuf::from(root);
+        let signed = fetch(sunrise_registry::INDEX_URL, sunrise_registry::MAX_INDEX_BYTES, true).unwrap();
+        let index = sunrise_registry::parse_signed(&signed).unwrap();
+        let project = index.projects.iter().find(|p| p.id == horizon_mods::sunrise_content::PROJECT).unwrap();
+        let release = project.releases.iter().find(|r| r.version == horizon_mods::sunrise_content::VERSION).unwrap();
+        let package = fetch(&release.file.url, release.file.size as usize, false).unwrap();
+        let hmod = horizon_mods::sunrise_content::adapt(&index, &package).unwrap();
+        let mut bad = package.clone(); bad[0] ^= 1;
+        assert!(horizon_mods::sunrise_content::adapt(&index, &bad).is_err());
+        let scratch = std::env::temp_dir().join(format!("cs-sunrise-content-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&scratch).unwrap();
+        let path = scratch.join("jrftl.hmod"); std::fs::write(&path, hmod).unwrap();
+        let parsed = horizon_mods::Package::read(&path).unwrap();
+        let content = horizon_mods::Content::read(&path, &parsed.manifest).unwrap();
+        let mods = [horizon_client::mod_content::ContentMod { id: parsed.manifest.id.clone(), content }];
+        let out = horizon_client::mod_content::resource_root(&root, &mods, &scratch.join("cache")).unwrap();
+        let overlay = horizon_world::loot::PackOverlay::NONE;
+        let items = horizon_client::items::Items::catalog(&out, &overlay).unwrap();
+        let recipes = horizon_client::crafting::Recipes::load(&out, &items, &overlay).unwrap();
+        let input = horizon_client::items::ItemStack::new("minecraft:rotten_flesh", 1);
+        for kind in ["minecraft:smelting", "minecraft:smoking"] {
+            let cooked = recipes.cook(kind, &input).expect("real Sunrise recipe loaded");
+            assert_eq!(&*cooked.result.item, "minecraft:leather");
+            assert_eq!(cooked.time, 200);
+        }
+        std::fs::remove_dir_all(scratch).unwrap();
+    }
+
     #[test]
     fn url_restrictions() {
         for value in ["http://github.com/a", "https://localhost/", "https://github.com.evil.test/", "https://user@github.com/", "https://github.com:444/"] {

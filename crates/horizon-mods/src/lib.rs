@@ -19,6 +19,8 @@ mod runtime;
 pub mod smod_inspect;
 #[cfg(feature = "sunrise-registry")]
 pub mod sunrise_registry;
+#[cfg(feature = "sunrise-registry")]
+pub mod sunrise_content;
 #[cfg(feature = "runtime")]
 pub mod testing;
 
