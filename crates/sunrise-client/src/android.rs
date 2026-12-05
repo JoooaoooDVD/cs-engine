@@ -1318,6 +1318,22 @@ pub fn vibrate_pad(device: i32, millis: i32, strong: i32, weak: i32) {
     });
 }
 
+/// CS Launcher resource readiness. Only the separate Sunrise resource set and
+/// its pinned preparation kit are accepted; Horizon's `engine-data.zip` is
+/// not a Sunrise installation. A missing kit, manifest or table fails closed.
+pub fn cs_resources_ready(home: &Path) -> bool {
+    if !home.is_absolute() { return false; }
+    let kit = home.join("preparer/kit");
+    let resources = home.join("resources");
+    sunrise_prepare::check(&kit, &resources).is_ok_and(|missing| missing.is_empty())
+}
+
+/// The CS launcher version contract: product;Minecraft;exact engine source.
+pub fn cs_native_version() -> String {
+    format!("{};{};{}", cs_brand::VERSION, sunrise_core::VANILLA_VERSION,
+        option_env!("SUNRISE_ANDROID_BUILD_COMMIT").unwrap_or("unknown"))
+}
+
 /// The activity, for the event loop (`EventLoopBuilderExtAndroid::with_android_app`).
 pub fn android_app() -> AndroidApp {
     APP.get().expect("android_main sets the app first").clone()

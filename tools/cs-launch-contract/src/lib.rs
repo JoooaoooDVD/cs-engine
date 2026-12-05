@@ -44,6 +44,45 @@ impl Launch {
         }
         Ok(launch)
     }
+
+    /// Build the Sunrise argument vector only for the subset we can honour.
+    /// Never pass through shell quoting, and never silently drop CS host input,
+    /// display overrides or appearances that are not wired yet.
+    pub fn sunrise_arguments(&self) -> Result<Vec<String>, &'static str> {
+        use std::path::Path;
+        for (label, value) in [("home", &self.home), ("game_home", &self.game_home), ("resources", &self.resources)] {
+            if value.is_empty() || !Path::new(value).is_absolute() {
+                return Err(match label {
+                    "home" => "home must be an absolute path",
+                    "game_home" => "game_home must be an absolute path",
+                    _ => "Sunrise resources must be an explicit absolute path",
+                });
+            }
+        }
+        if self.host_input { return Err("CS host input is not implemented"); }
+        if self.render_scale != 0 || !self.renderer.is_empty() { return Err("CS display overrides are not implemented"); }
+        if !self.skin.is_empty() || !self.skin_model.is_empty() || !self.cape.is_empty() {
+            return Err("CS appearance overrides are not implemented");
+        }
+        if !self.session_file.is_empty() && !Path::new(&self.session_file).is_absolute() {
+            return Err("session_file must be an absolute path");
+        }
+        // These options determine identity, storage or whether startup occurs.
+        // A trailing duplicate must not override the validated launcher fields.
+        const RESERVED: &[&str] = &["--resources", "--game-dir", "--home", "--player-dir", "--session-file", "--session-stdin", "--name", "--server", "--quickPlayMultiplayer", "--launch-api", "--help", "-h"];
+        if self.extra_arguments.iter().any(|arg| RESERVED.iter().any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))) {
+            return Err("extra arguments contain a reserved launch option");
+        }
+        let mut args = vec!["--resources".into(), self.resources.clone(), "--game-dir".into(), self.game_home.clone(), "--home".into(), self.home.clone()];
+        if !self.session_file.is_empty() {
+            args.extend(["--session-file".into(), self.session_file.clone()]);
+        } else if !self.offline_name.is_empty() {
+            args.extend(["--name".into(), self.offline_name.clone()]);
+        }
+        if !self.server.is_empty() { args.extend(["--server".into(), self.server.clone()]); }
+        args.extend(self.extra_arguments.iter().cloned());
+        Ok(args)
+    }
 }
 
 #[cfg(test)]
@@ -87,4 +126,28 @@ mod tests {
         assert!(matches!(Launch::parse(r#"{"home":"/engine"}"#), Err(ParseError::MissingGameHome)));
         assert!(matches!(Launch::parse(r#"{"home":"/engine","game_home":"/game","host_input":"true"}"#), Err(ParseError::InvalidJson)));
     }
+    #[test]
+    fn maps_paths_and_session_without_shell_interpretation() {
+        let mut l = Launch::parse(r#"{"home":"/engine","game_home":"/my profile","resources":"/prepared data","session_file":"/private/session.json","offline_name":"unused","server":"example.invalid","extra_arguments":["--render-distance","8"]}"#).unwrap();
+        let args = l.sunrise_arguments().unwrap();
+        assert!(args.windows(2).any(|w| w == ["--resources", "/prepared data"]));
+        assert!(args.windows(2).any(|w| w == ["--game-dir", "/my profile"]));
+        assert!(args.windows(2).any(|w| w == ["--session-file", "/private/session.json"]));
+        assert!(!args.iter().any(|s| s == "--name"));
+        l.extra_arguments.push("--game-dir=/other".into());
+        assert!(l.sunrise_arguments().is_err());
+    }
+
+    #[test]
+    fn rejects_unsupported_controls_and_unprepared_legacy_defaults() {
+        let mut l = Launch::parse(r#"{"home":"/engine","game_home":"/profile"}"#).unwrap();
+        assert!(l.sunrise_arguments().is_err());
+        l.resources = "/sunrise-data".into();
+        l.host_input = true;
+        assert_eq!(l.sunrise_arguments().unwrap_err(), "CS host input is not implemented");
+        l.host_input = false;
+        l.render_scale = 80;
+        assert!(l.sunrise_arguments().is_err());
+    }
+
 }

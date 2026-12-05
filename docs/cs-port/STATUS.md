@@ -57,3 +57,11 @@ The CS EDITION sprite generator and atlas hook are ported from CS Engine. It
 changes only the known vanilla texture, preserving a resource pack's own
 edition banner. The automated texture tests do not substitute for a phone
 visual check.
+
+The experimental `.so` now exports CS `nativeVersion`, a fail-closed
+`nativeReady` that checks `home/resources` using `home/preparer/kit`, and a
+`nativeInstall` that explicitly reports that the installer is not integrated.
+The separate launch-contract crate constructs and validates a restricted
+Sunrise argument vector, but is still not connected to Android startup. Host
+input, actual install, session transfer and launch remain incomplete; these
+new symbols are not evidence of launcher compatibility.

@@ -4867,6 +4867,7 @@ dependencies = [
  "sunrise-perf",
  "sunrise-perf-format",
  "sunrise-port-pack",
+ "sunrise-prepare",
  "sunrise-protocol",
  "sunrise-server-files",
  "sunrise-shader-api",

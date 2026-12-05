@@ -46,6 +46,10 @@ def main():
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostKey",
     ]
     missing = [name for name in required if name not in symbols]
+    queries = required[:3]
+    absent_queries = [name for name in queries if name not in symbols]
+    if absent_queries:
+        sys.exit(f"CS JNI query/installer exports unexpectedly absent: {absent_queries}")
     if "starling_on_create" not in symbols:
         sys.exit("Sunrise Android entry point is absent")
     if not missing:

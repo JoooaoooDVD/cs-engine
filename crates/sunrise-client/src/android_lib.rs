@@ -64,6 +64,52 @@ fn register_parts() {
     }
 }
 
+/// Read-only CS Launcher queries. These do not claim the player bridge or
+/// installer is implemented; the engine remains explicitly experimental.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeReady(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    home: jni::objects::JString,
+) -> jni::sys::jboolean {
+    if home.is_null() { return 0; }
+    let Ok(home) = env.get_string(&home) else { return 0; };
+    let home: String = home.into();
+    u8::from(sunrise_client::android::cs_resources_ready(std::path::Path::new(&home)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeVersion(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+) -> jni::sys::jstring {
+    env.new_string(sunrise_client::android::cs_native_version())
+        .map(|value| value.into_raw())
+        .unwrap_or(std::ptr::null_mut())
+}
+
+/// Reject the legacy installer explicitly instead of reporting false success:
+/// Sunrise's preparer needs the Android kit, runtime and Mojang files.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeInstall(
+    mut env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    _home: jni::objects::JString,
+    _cache: jni::objects::JString,
+    _engine_data: jni::objects::JString,
+    _listener: jni::objects::JObject,
+) -> jni::sys::jstring {
+    match env.new_string("Sunrise resource installer is not integrated with CS Launcher yet") {
+        Ok(value) => value.into_raw(),
+        Err(_) => {
+            // `null` means success in the launcher's contract. Ensure Java
+            // sees an exception instead if the error string cannot be made.
+            let _ = env.throw_new("java/lang/IllegalStateException", "Sunrise installer unavailable");
+            std::ptr::null_mut()
+        }
+    }
+}
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.
