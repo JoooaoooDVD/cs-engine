@@ -1,0 +1,13 @@
+[package]
+name = "cs-launch-contract"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "PolyForm-Shield-1.0.0"
+
+# Kept independent until the bridge is wired into sunrise-android.
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

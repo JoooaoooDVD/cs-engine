@@ -30,3 +30,7 @@ security, mobile performance or functional mod claim follows from compilation.
 The Sunrise license terms govern the Sunrise-based source in this branch; retain
 all required attribution, notices, terms and third-party notices. Do not copy
 this into the MIT-licensed CS main while presenting the result as MIT-only.
+
+`tools/cs-launch-contract` captures and tests the existing launcher intent's
+JSON shape and defaults without logging sessions. It is not wired into the game;
+it does not validate paths or prepare resources and is not a working bridge.

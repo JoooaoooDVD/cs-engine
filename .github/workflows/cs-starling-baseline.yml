@@ -11,6 +11,17 @@ concurrency:
   group: cs-starling-baseline-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  launch-contract:
+    name: CS launcher intent contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test old launcher JSON contract (bridge not wired)
+        run: cargo test --manifest-path tools/cs-launch-contract/Cargo.toml
   android:
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04
