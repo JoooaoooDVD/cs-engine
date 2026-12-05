@@ -155,6 +155,7 @@ impl Game<'_> {
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
         self.watch_pack_folder();
+        self.smod_catalog.poll(&mut self.ui.options);
         let mut ui = std::mem::take(&mut self.ui.options);
         ui.draw(&self.settings, batch, &self.gui.atlas, self.cursor);
         self.ui.options = ui;
@@ -223,6 +224,10 @@ impl Game<'_> {
             right,
         );
         self.ui.options = ui;
+        #[cfg(target_os = "android")]
+        if self.ui.options.page() == Page::ModCatalog && self.ui.options.settings_search_active() {
+            self.android_show_keyboard();
+        }
         self.handle_option_events(events)
     }
     pub(super) fn options_drag(&mut self) -> Result<()> {
@@ -356,6 +361,19 @@ impl Game<'_> {
                 Event::OpenDataPackFolder(dir) => {
                     let _ = std::fs::create_dir_all(&dir);
                     super::packs::open_folder(&dir);
+                }
+                Event::RefreshSmodCatalog => {
+                    if self.smod_catalog.refresh() {
+                        self.ui.options.smod_busy = true;
+                        self.ui.options.smod_status = "Loading signed Sunrise catalog...".into();
+                    }
+                }
+                Event::DownloadSmod(i) => {
+                    let dir = Self::options_path().with_file_name("sunrise-downloads");
+                    if self.smod_catalog.download(i, dir) {
+                        self.ui.options.smod_busy = true;
+                        self.ui.options.smod_status = "Downloading and checking source package...".into();
+                    }
                 }
                 Event::OpenModFolder => {
                     let dir = Self::options_path().with_file_name(horizon_client::mod_list::DIR);

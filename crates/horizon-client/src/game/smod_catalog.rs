@@ -1,0 +1,131 @@
+//! Signed Sunrise catalog. Downloads are untrusted sources, never loaded or enabled.
+use std::{io::{Read, Write}, path::PathBuf, sync::{mpsc, Arc}, time::Duration};
+use horizon_mods::{sunrise_registry::{self, Index}, smod_inspect::MAX_ARCHIVE_BYTES};
+use horizon_client::options_ui::SmodCatalogItem;
+
+#[derive(Default)]
+pub(super) struct Catalog {
+    index: Option<Arc<Index>>,
+    choices: Vec<(usize, usize)>,
+    pending: Option<mpsc::Receiver<JobResult>>,
+}
+enum JobResult {
+    Index(Result<Index, String>),
+    Saved(Result<(), String>),
+}
+
+// Restrict each hop, not just the initial URL. Disable automatic redirects so a
+// compromised mirror cannot be used to request local/private network endpoints.
+fn allowed(url: &url::Url, registry: bool) -> bool {
+    url.scheme() == "https" && url.username().is_empty() && url.password().is_none()
+        && url.port().is_none() && match url.host_str() {
+            Some("sunrise-org.github.io") => registry,
+            Some("github.com" | "release-assets.githubusercontent.com" | "objects.githubusercontent.com") => !registry,
+            _ => false,
+        }
+}
+fn fetch(input: &str, limit: usize, registry: bool) -> Result<Vec<u8>, String> {
+    let agent = ureq::AgentBuilder::new().redirects(0)
+        .timeout_connect(Duration::from_secs(10)).timeout_read(Duration::from_secs(30))
+        .timeout(Duration::from_secs(90)).build();
+    let mut url = url::Url::parse(input).map_err(|_| "Invalid URL".to_owned())?;
+    for _ in 0..5 {
+        if !allowed(&url, registry) { return Err("Untrusted download host".into()); }
+        let response = match agent.get(url.as_str()).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(_, r)) => r,
+            Err(e) => return Err(format!("Network error: {e}")),
+        };
+        if (300..400).contains(&response.status()) {
+            let location = response.header("Location").ok_or("Missing redirect location")?;
+            url = url.join(location).map_err(|_| "Invalid redirect")?;
+            continue;
+        }
+        if response.status() != 200 { return Err(format!("HTTP {}", response.status())); }
+        if response.header("Content-Length").and_then(|s| s.parse::<u64>().ok()).is_some_and(|n| n > limit as u64) {
+            return Err("Download exceeds size limit".into());
+        }
+        let mut bytes = Vec::new();
+        response.into_reader().take((limit as u64) + 1).read_to_end(&mut bytes)
+            .map_err(|e| format!("Download failed: {e}"))?;
+        if bytes.len() > limit { return Err("Download exceeds size limit".into()); }
+        return Ok(bytes);
+    }
+    Err("Too many redirects".into())
+}
+impl Catalog {
+    pub(super) fn refresh(&mut self) -> bool {
+        if self.pending.is_some() { return false; }
+        let (tx, rx) = mpsc::channel(); self.pending = Some(rx);
+        std::thread::spawn(move || {
+            let result = fetch(sunrise_registry::INDEX_URL, sunrise_registry::MAX_INDEX_BYTES, true)
+                .and_then(|bytes| sunrise_registry::parse_signed(&bytes));
+            let _ = tx.send(JobResult::Index(result));
+        });
+        true
+    }
+    pub(super) fn download(&mut self, i: usize, dir: PathBuf) -> bool {
+        if self.pending.is_some() { return false; }
+        let Some(index) = self.index.clone() else { return false; };
+        let Some(&(p,r)) = self.choices.get(i) else { return false; };
+        let (tx, rx) = mpsc::channel(); self.pending = Some(rx);
+        std::thread::spawn(move || {
+            let result = (|| {
+                let project = &index.projects[p]; let release = &project.releases[r];
+                let file = &release.file;
+                if file.size == 0 || file.size > MAX_ARCHIVE_BYTES as u64 || file.sha256.len() != 64
+                    || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Invalid package size or hash".into()); }
+                let bytes = fetch(&file.url, file.size as usize, false)?;
+                index.inspect_smod(&project.id, &release.version, &bytes)?;
+                std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create download folder: {e}"))?;
+                let path = dir.join(format!("{}.smod", file.sha256.to_ascii_lowercase()));
+                let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+                    .map_err(|e| format!("Cannot save package (already exists?): {e}"))?;
+                if let Err(e) = output.write_all(&bytes).and_then(|_| output.sync_all()) {
+                    drop(output); let _ = std::fs::remove_file(path); return Err(format!("Cannot save package: {e}"));
+                }
+                Ok(())
+            })();
+            let _ = tx.send(JobResult::Saved(result));
+        });
+        true
+    }
+    pub(super) fn poll(&mut self, ui: &mut horizon_client::options_ui::OptionsUi) {
+        let Some(rx) = &self.pending else { return; };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending = None; ui.smod_busy = false; ui.smod_status = "Background task failed; retry".into(); return;
+            }
+        };
+        self.pending = None; ui.smod_busy = false;
+        match result {
+            JobResult::Index(Ok(index)) => {
+                self.choices.clear(); ui.smod_catalog.clear();
+                for (p, project) in index.projects.iter().enumerate() {
+                    if let Some(release) = project.releases.first() {
+                        self.choices.push((p, 0));
+                        ui.smod_catalog.push(SmodCatalogItem { title: project.name.clone(), version: release.version.clone(), summary: project.summary.clone() });
+                    }
+                }
+                ui.smod_status = format!("{} signed projects; source downloads only", self.choices.len());
+                self.index = Some(Arc::new(index));
+            }
+            JobResult::Index(Err(e)) | JobResult::Saved(Err(e)) => ui.smod_status = format!("Error: {e}"),
+            JobResult::Saved(Ok(())) => ui.smod_status = "Saved in sunrise-downloads; cannot run in CS".into(),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn url_restrictions() {
+        for value in ["http://github.com/a", "https://localhost/", "https://github.com.evil.test/", "https://user@github.com/", "https://github.com:444/"] {
+            assert!(!allowed(&url::Url::parse(value).unwrap(), false));
+        }
+        assert!(allowed(&url::Url::parse("https://github.com/a").unwrap(), false));
+        assert!(!allowed(&url::Url::parse("https://github.com/a").unwrap(), true));
+    }
+}

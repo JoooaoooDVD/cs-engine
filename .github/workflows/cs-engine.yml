@@ -89,6 +89,8 @@ jobs:
           cargo test -p cs-brand -p horizon-core
           cargo test -p horizon-e4mc --lib -- opening_tests
           cargo test -p horizon-client-render --lib graphics
+          cargo test -p horizon-client-render --lib smod_catalog
+          cargo test -p horizon-client --no-default-features --bin horizon-client game::smod_catalog::tests
           cargo test -p horizon-client-render --lib gfx::upload_budget
           cargo test -p horizon-mods --features sunrise-registry --lib sunrise_registry::tests
           cargo test -p horizon-mods --features sunrise-registry --lib smod_inspect::tests

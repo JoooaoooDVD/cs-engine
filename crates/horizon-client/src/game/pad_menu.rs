@@ -895,7 +895,8 @@ impl Game<'_> {
     /// a search box, the anvil's name, the title screens' and the options'
     /// fields, the LAN port.
     pub(super) fn pad_typing(&self) -> bool {
-        (self.screen == Screen::Chat && self.title.is_none())
+        (self.screen == Screen::Options && self.ui.options.settings_search_active())
+            || (self.screen == Screen::Chat && self.title.is_none())
             || self.screen == Screen::CommandBlock
             || self.block_editor_typing()
             || self.sign_edit.is_some()

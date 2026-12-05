@@ -438,6 +438,8 @@ impl Game<'_> {
                 .as_ref()
                 .map(|s| s.value().to_owned())
                 .unwrap_or_default()
+        } else if self.screen == Screen::Options {
+            self.ui.options.android_edit_value(&self.gui.atlas)
         } else if let Some(t) = self.title.as_mut() {
             t.field_key(KeyCode::End, false, false);
             t.focused_field()
@@ -448,8 +450,6 @@ impl Game<'_> {
             self.creative_screen.search.value.clone()
         } else if self.recipe_search_focused() {
             self.recipe_search_value()
-        } else if self.screen == Screen::Options {
-            self.ui.options.android_edit_value(&self.gui.atlas)
         } else if self.screen == Screen::WorldOptions {
             self.world_options_edit_value()
         } else if self.mod_browser_typing() {

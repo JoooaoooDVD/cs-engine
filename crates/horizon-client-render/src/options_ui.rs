@@ -1380,6 +1380,7 @@ pub enum Page {
     Font,
     Packs,
     Mods,
+    ModCatalog,
     /// A native mod's settings page: its index in `mods.installed`.
     NativeMod(usize),
     /// Horizon's shader packs, either kind (`shader_pack_list`).
@@ -1436,6 +1437,8 @@ enum Act {
     NativeKey(usize, usize),
     NativeButton(usize, usize),
     OpenModFolder,
+    RefreshSmodCatalog,
+    DownloadSmod(usize),
     /// Credits & Attribution's Credits button (WinScreen without the poem).
     Credits,
     CopyAgentDetails,
@@ -1497,6 +1500,8 @@ pub enum Event {
     /// Data Packs' Open Pack Folder: create the folder if needed and open it.
     OpenDataPackFolder(std::path::PathBuf),
     OpenModFolder,
+    RefreshSmodCatalog,
+    DownloadSmod(usize),
     /// The Shader Packs page opened: list `shaderpacks/` into `shader_packs`.
     ListShaderPacks,
     /// A shader pack was picked or turned off: save and apply it.
@@ -1535,8 +1540,17 @@ fn slider_unsnapped(opt: Opt, held: bool, moved: Instant) -> bool {
         held
     }
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SmodCatalogItem {
+    pub title: String,
+    pub version: String,
+    pub summary: String,
+}
 pub struct OptionsUi {
     pub stack: Vec<Page>,
+    pub smod_catalog: Vec<SmodCatalogItem>,
+    pub smod_status: String,
+    pub smod_busy: bool,
     scroll: f32,
     pub(crate) dragging: Option<Opt>,
     /// The pressed slider's own position (`AbstractSliderButton.value`) and
@@ -1600,6 +1614,9 @@ impl Default for OptionsUi {
         settings_search.focused = false;
         Self {
             stack: vec![Page::Main],
+            smod_catalog: Vec::new(),
+            smod_status: String::new(),
+            smod_busy: false,
             scroll: 0.0,
             dragging: None,
             slider_value: None,
@@ -1743,9 +1760,9 @@ impl OptionsUi {
         let label = format!("{}: {}", item.caption(), item.value(&s.extras));
         button(0.0, 0.0, 150.0, Text::literal(label), Act::Extra(item))
     }
-    fn settings_search_active(&self) -> bool {
+    pub fn settings_search_active(&self) -> bool {
         self.settings_search.focused
-            && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds)
+            && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds | Page::ModCatalog)
     }
     #[cfg(target_os = "android")]
     pub fn android_edit_value(&mut self, atlas: &HudAtlas) -> String {
@@ -1841,7 +1858,7 @@ impl OptionsUi {
         self.stack.push(page);
         self.scroll = 0.0;
         self.scrollbar_drag_y = None;
-        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
+        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds | Page::ModCatalog) {
             self.settings_search.set_value("");
             self.settings_search.focused = false;
         }
@@ -1888,6 +1905,7 @@ impl OptionsUi {
             Page::Font => "options.font.title",
             Page::Packs => "resourcePack.title",
             Page::Mods => "horizon.pages.mods",
+            Page::ModCatalog => "Sunrise Mod Catalog",
             Page::NativeMod(_) => "Mod Settings",
             Page::ShaderPacks => "horizon.pages.shader_packs",
             Page::Graphics | Page::GraphicsAdvanced | Page::GraphicsHdr | Page::HdrCalibration => {
@@ -2343,10 +2361,13 @@ impl OptionsUi {
             }
             Page::Font => pairs(&[Opt::ForceUnicode, Opt::JapaneseGlyphs]),
             Page::Mods => {
+                let mut rows = vec![Row::Buttons(button(0.0, 0.0, 310.0,
+                    Text::literal("Browse Sunrise mods"), Act::Push(Page::ModCatalog)), None)];
                 if s.mods.installed.is_empty() {
-                    return vec![Row::Header("horizon.mods.empty")];
+                    rows.push(Row::Header("horizon.mods.empty"));
+                    return rows;
                 }
-                s.mods
+                rows.extend(s.mods
                     .installed
                     .iter()
                     .enumerate()
@@ -2385,7 +2406,22 @@ impl OptionsUi {
                             Row::Buttons(if dead { inactive(widget) } else { widget }, None)
                         }
                     })
-                    .collect()
+                    .collect::<Vec<_>>());
+                rows
+            }
+            Page::ModCatalog => {
+                let mut rows = vec![Row::Note("Source only: cannot run in CS Engine yet".into()),
+                    Row::Note(self.smod_status.clone())];
+                let refresh = button(0.0, 0.0, 310.0, Text::literal("Refresh catalog"), Act::RefreshSmodCatalog);
+                rows.push(Row::Buttons(if self.smod_busy { inactive(refresh) } else { refresh }, None));
+                let query = self.settings_search.value.to_lowercase();
+                for (i, item) in self.smod_catalog.iter().enumerate() {
+                    if !query.is_empty() && !item.title.to_lowercase().contains(&query) && !item.summary.to_lowercase().contains(&query) { continue; }
+                    let label = format!("{} {} - Save source", item.title, item.version);
+                    let entry = button(0.0, 0.0, 310.0, Text::literal(label), Act::DownloadSmod(i));
+                    rows.push(Row::Buttons(if self.smod_busy { inactive(entry) } else { entry }, None));
+                }
+                rows
             }
             Page::NativeMod(i) => self.native_rows(s, i),
             Page::ShaderPacks => {
@@ -2419,7 +2455,7 @@ impl OptionsUi {
         let mut out = Vec::new();
         let page = self.page();
         let cx = (w / 2.0).floor();
-        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
+        if matches!(page, Page::Video | Page::Controls | Page::KeyBinds | Page::ModCatalog) {
             self.settings_search.x = cx - 100.0;
             self.settings_search.y = 17.0;
         }
@@ -2886,12 +2922,12 @@ impl OptionsUi {
             // Drawn by `pack_screen`.
             Page::Packs => {}
             _ => {
-                if matches!(page, Page::Video | Page::Controls) {
+                if matches!(page, Page::Video | Page::Controls | Page::ModCatalog) {
                     top = 38.0;
                 }
                 out.push(Widget {
                     x: 0.0,
-                    y: if matches!(page, Page::Video | Page::Controls) {
+                    y: if matches!(page, Page::Video | Page::Controls | Page::ModCatalog) {
                         4.0
                     } else {
                         12.0
@@ -3296,7 +3332,7 @@ impl OptionsUi {
             }
             self.language_search = search;
         }
-        if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
+        if matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds | Page::ModCatalog) {
             let mut search = self.settings_search.clone();
             search.draw(batch, atlas, None);
             if search.value.is_empty() && !search.focused {
@@ -3434,7 +3470,7 @@ impl OptionsUi {
         }
         let (widgets, top, bottom, content) = self.layout(s, size.0, size.1);
         let mut events = Vec::new();
-        if !drag && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds) {
+        if !drag && matches!(self.page(), Page::Video | Page::Controls | Page::KeyBinds | Page::ModCatalog) {
             let search = &mut self.settings_search;
             search.focused = ui::hovered((x, y), search.x, search.y, search.width, search.height);
             if search.focused {
@@ -3511,9 +3547,8 @@ impl OptionsUi {
                     events.push(Event::ButtonClick);
                     match act {
                         Act::Push(p) => {
-                            if p == Page::ShaderPacks {
-                                events.push(Event::ListShaderPacks);
-                            }
+                            if p == Page::ShaderPacks { events.push(Event::ListShaderPacks); }
+                            if p == Page::ModCatalog { events.push(Event::RefreshSmodCatalog); }
                             self.push(p)
                         }
                         Act::Done => events.extend(self.back(s)),
@@ -3584,6 +3619,8 @@ impl OptionsUi {
                         }
                         Act::NativeButton(i, b) => events.push(Event::NativeButton(i, b)),
                         Act::OpenModFolder => events.push(Event::OpenModFolder),
+                        Act::RefreshSmodCatalog => events.push(Event::RefreshSmodCatalog),
+                        Act::DownloadSmod(i) => events.push(Event::DownloadSmod(i)),
                         Act::PickShaderPack(i) => {
                             if let Some(pack) = s.shader_packs.get(i) {
                                 s.horizon.shader_pack = if s.horizon.shader_pack == pack.file {
@@ -4303,6 +4340,21 @@ mod tests {
             vec![Event::ButtonClick]
         );
         assert!(ui.resource_error.is_none());
+    }
+
+    #[test]
+    fn smod_catalog_filters_and_disables_downloads_while_busy() {
+        let mut ui = OptionsUi::default();
+        let s = Settings::default();
+        ui.show(Page::ModCatalog);
+        ui.smod_catalog = vec![SmodCatalogItem { title: "Clumps".into(), version: "0.5".into(), summary: "items".into() },
+            SmodCatalogItem { title: "Armor".into(), version: "1".into(), summary: "hud".into() }];
+        ui.settings_search.set_value("clumps");
+        let (widgets, ..) = ui.layout(&s, 480.0, 270.0);
+        assert_eq!(widgets.iter().filter(|w| matches!(w.kind, WKind::Button { act: Act::DownloadSmod(_), active: true, .. })).count(), 1);
+        ui.smod_busy = true;
+        let (widgets, ..) = ui.layout(&s, 480.0, 270.0);
+        assert!(widgets.iter().any(|w| matches!(w.kind, WKind::Button { act: Act::DownloadSmod(0), active: false, .. })));
     }
 
     #[test]
