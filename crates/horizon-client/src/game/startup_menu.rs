@@ -497,7 +497,8 @@ impl Loading {
                 }
                 Event::DownloadSmod(i) => {
                     let dir = Game::options_path().with_file_name("sunrise-downloads");
-                    if self.menu.smod_catalog.download(i, dir) {
+                    let mods = Game::options_path().with_file_name(horizon_client::mod_list::DIR);
+                    if self.menu.smod_catalog.download(i, dir, mods) {
                         self.menu.options.smod_busy = true;
                         self.menu.options.smod_status = "Downloading and checking source package...".into();
                     }
@@ -1215,7 +1216,15 @@ impl Loading {
                 self.menu.win = None;
             }
         } else if self.menu.options_open {
-            self.menu.smod_catalog.poll(&mut self.menu.options);
+            if let Some(id) = self.menu.smod_catalog.poll(&mut self.menu.options) {
+                self.settings.mods.disabled.remove(id);
+                self.settings.mods.enabled.insert(id.to_owned());
+                self.settings.save(&Game::options_path());
+                let home = Game::options_path();
+                if !horizon_client::mod_list::ModList::load(home.parent().unwrap_or(std::path::Path::new("."))).enabled.contains(id) {
+                    self.menu.options.smod_status = "Installed, but could not save enabled state".into();
+                }
+            }
             self.menu
                 .options
                 .draw(&self.settings, batch, &gui.atlas, self.menu.cursor);

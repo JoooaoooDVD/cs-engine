@@ -1547,6 +1547,8 @@ pub struct SmodCatalogItem {
     pub title: String,
     pub version: String,
     pub summary: String,
+    /// Only an exact, tested, data-only adapter, not general native support.
+    pub recipe_adapter: bool,
 }
 pub struct OptionsUi {
     pub stack: Vec<Page>,
@@ -2412,14 +2414,15 @@ impl OptionsUi {
                 rows
             }
             Page::ModCatalog => {
-                let mut rows = vec![Row::Note("Source only: cannot run in CS Engine yet".into()),
+                let mut rows = vec![Row::Note("Most mods: source only; recipe adapter requires restart".into()),
                     Row::Note(self.smod_status.clone())];
                 let refresh = button(0.0, 0.0, 310.0, Text::literal("Refresh catalog"), Act::RefreshSmodCatalog);
                 rows.push(Row::Buttons(if self.smod_busy { inactive(refresh) } else { refresh }, None));
                 let query = self.settings_search.value.to_lowercase();
                 for (i, item) in self.smod_catalog.iter().enumerate() {
                     if !query.is_empty() && !item.title.to_lowercase().contains(&query) && !item.summary.to_lowercase().contains(&query) { continue; }
-                    let label = format!("{} {} - Save source", item.title, item.version);
+                    let action = if item.recipe_adapter { "Install recipes" } else { "Save source" };
+                    let label = format!("{} {} - {}", item.title, item.version, action);
                     let entry = button(0.0, 0.0, 310.0, Text::literal(label), Act::DownloadSmod(i));
                     rows.push(Row::Buttons(if self.smod_busy { inactive(entry) } else { entry }, None));
                 }
@@ -4351,8 +4354,8 @@ mod tests {
         let mut ui = OptionsUi::default();
         let s = Settings::default();
         ui.show(Page::ModCatalog);
-        ui.smod_catalog = vec![SmodCatalogItem { title: "Clumps".into(), version: "0.5".into(), summary: "items".into() },
-            SmodCatalogItem { title: "Armor".into(), version: "1".into(), summary: "hud".into() }];
+        ui.smod_catalog = vec![SmodCatalogItem { title: "Clumps".into(), version: "0.5".into(), summary: "items".into(), recipe_adapter: false },
+            SmodCatalogItem { title: "Armor".into(), version: "1".into(), summary: "hud".into(), recipe_adapter: false }];
         ui.settings_search.set_value("clumps");
         let (widgets, ..) = ui.layout(&s, 480.0, 270.0);
         assert_eq!(widgets.iter().filter(|w| matches!(w.kind, WKind::Button { act: Act::DownloadSmod(_), active: true, .. })).count(), 1);

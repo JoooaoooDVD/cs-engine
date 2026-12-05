@@ -155,7 +155,15 @@ impl Game<'_> {
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
         self.watch_pack_folder();
-        self.smod_catalog.poll(&mut self.ui.options);
+        if let Some(id) = self.smod_catalog.poll(&mut self.ui.options) {
+            self.settings.mods.disabled.remove(id);
+            self.settings.mods.enabled.insert(id.to_owned());
+            self.settings.save(&Self::options_path());
+            let home = Self::options_path();
+            if !horizon_client::mod_list::ModList::load(home.parent().unwrap_or(std::path::Path::new("."))).enabled.contains(id) {
+                self.ui.options.smod_status = "Installed, but could not save enabled state".into();
+            }
+        }
         let mut ui = std::mem::take(&mut self.ui.options);
         ui.draw(&self.settings, batch, &self.gui.atlas, self.cursor);
         self.ui.options = ui;
@@ -370,7 +378,8 @@ impl Game<'_> {
                 }
                 Event::DownloadSmod(i) => {
                     let dir = Self::options_path().with_file_name("sunrise-downloads");
-                    if self.smod_catalog.download(i, dir) {
+                    let mods = Self::options_path().with_file_name(horizon_client::mod_list::DIR);
+                    if self.smod_catalog.download(i, dir, mods) {
                         self.ui.options.smod_busy = true;
                         self.ui.options.smod_status = "Downloading and checking source package...".into();
                     }

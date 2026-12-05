@@ -1,4 +1,5 @@
-//! Signed Sunrise catalog. Downloads are untrusted sources, never loaded or enabled.
+//! Signed Sunrise catalog. Native packages remain source-only. One exact,
+//! independently tested data-only release can be adapted to CS content.
 use std::{io::{Read, Write}, path::PathBuf, sync::{mpsc, Arc}, time::Duration};
 use horizon_mods::{sunrise_registry::{self, Index}, smod_inspect::MAX_ARCHIVE_BYTES};
 use horizon_client::options_ui::SmodCatalogItem;
@@ -11,8 +12,10 @@ pub(super) struct Catalog {
 }
 enum JobResult {
     Index(Result<Index, String>),
-    Saved(Result<(), String>),
+    Saved(Result<Saved, String>),
 }
+enum Saved { Source, Recipes }
+
 
 // Restrict each hop, not just the initial URL. Disable automatic redirects so a
 // compromised mirror cannot be used to request local/private network endpoints.
@@ -64,7 +67,7 @@ impl Catalog {
         });
         true
     }
-    pub(super) fn download(&mut self, i: usize, dir: PathBuf) -> bool {
+    pub(super) fn download(&mut self, i: usize, dir: PathBuf, mods_dir: PathBuf) -> bool {
         if self.pending.is_some() { return false; }
         let Some(index) = self.index.clone() else { return false; };
         let Some(&(p,r)) = self.choices.get(i) else { return false; };
@@ -77,26 +80,46 @@ impl Catalog {
                     || !file.sha256.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Invalid package size or hash".into()); }
                 let bytes = fetch(&file.url, file.size as usize, false)?;
                 index.inspect_smod(&project.id, &release.version, &bytes)?;
-                std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot create download folder: {e}"))?;
-                let path = dir.join(format!("{}.smod", file.sha256.to_ascii_lowercase()));
-                let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
-                    .map_err(|e| format!("Cannot save package (already exists?): {e}"))?;
-                if let Err(e) = output.write_all(&bytes).and_then(|_| output.sync_all()) {
-                    drop(output); let _ = std::fs::remove_file(path); return Err(format!("Cannot save package: {e}"));
-                }
-                Ok(())
+                let adapted = horizon_mods::sunrise_content::candidate(
+                    &project.id, project.mod_id.as_deref(), &project.kind, &release.version, &file.sha256);
+                let (folder, filename, content, outcome) = if adapted {
+                    if horizon_mods::find(&mods_dir).iter().any(|path| horizon_mods::Package::read(path)
+                        .is_ok_and(|package| package.manifest.id == horizon_mods::sunrise_content::MOD_ID)) {
+                        return Err("A jrftl mod is already installed; remove it before installing".into());
+                    }
+                    (mods_dir, "sunrise-jrftl-0.1.1.hmod".to_owned(),
+                        horizon_mods::sunrise_content::adapt(&index, &bytes)?, Saved::Recipes)
+                } else {
+                    (dir, format!("{}.smod", file.sha256.to_ascii_lowercase()), bytes, Saved::Source)
+                };
+                std::fs::create_dir_all(&folder).map_err(|e| format!("Cannot create folder: {e}"))?;
+                // Stage beside the destination and use a no-replace hard link:
+                // a crash cannot leave a partial file for the mod loader to see.
+                let path = folder.join(filename);
+                let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?.as_nanos();
+                let temp = folder.join(format!(".cs-download-{}-{nonce}.tmp", std::process::id()));
+                let mut output = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)
+                    .map_err(|e| format!("Cannot stage package: {e}"))?;
+                let result = output.write_all(&content).and_then(|_| output.sync_all());
+                drop(output);
+                if let Err(e) = result { let _ = std::fs::remove_file(&temp); return Err(format!("Cannot save package: {e}")); }
+                let result = std::fs::hard_link(&temp, &path);
+                let _ = std::fs::remove_file(&temp);
+                result.map_err(|e| format!("Cannot install or save (already exists?): {e}"))?;
+                Ok(outcome)
             })();
             let _ = tx.send(JobResult::Saved(result));
         });
         true
     }
-    pub(super) fn poll(&mut self, ui: &mut horizon_client::options_ui::OptionsUi) {
-        let Some(rx) = &self.pending else { return; };
+    pub(super) fn poll(&mut self, ui: &mut horizon_client::options_ui::OptionsUi) -> Option<&'static str> {
+        let Some(rx) = &self.pending else { return None; };
         let result = match rx.try_recv() {
             Ok(r) => r,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return None,
             Err(mpsc::TryRecvError::Disconnected) => {
-                self.pending = None; ui.smod_busy = false; ui.smod_status = "Background task failed; retry".into(); return;
+                self.pending = None; ui.smod_busy = false; ui.smod_status = "Background task failed; retry".into(); return None;
             }
         };
         self.pending = None; ui.smod_busy = false;
@@ -109,15 +132,20 @@ impl Catalog {
                     for (r, release) in project.releases.iter().enumerate().rev() {
                         if self.choices.len() >= 5000 { break; }
                         self.choices.push((p, r));
-                        ui.smod_catalog.push(SmodCatalogItem { title: project.name.clone(), version: release.version.clone(), summary: project.summary.clone() });
+                        ui.smod_catalog.push(SmodCatalogItem { title: project.name.clone(), version: release.version.clone(), summary: project.summary.clone(), recipe_adapter: horizon_mods::sunrise_content::candidate(&project.id, project.mod_id.as_deref(), &project.kind, &release.version, &release.file.sha256) });
                     }
                 }
-                ui.smod_status = format!("{} signed releases; source downloads only", self.choices.len());
+                ui.smod_status = format!("{} signed releases", self.choices.len());
                 self.index = Some(Arc::new(index));
             }
             JobResult::Index(Err(e)) | JobResult::Saved(Err(e)) => ui.smod_status = format!("Error: {e}"),
-            JobResult::Saved(Ok(())) => ui.smod_status = "Saved in sunrise-downloads; cannot run in CS".into(),
+            JobResult::Saved(Ok(Saved::Source)) => ui.smod_status = "Saved in sunrise-downloads; cannot run in CS".into(),
+            JobResult::Saved(Ok(Saved::Recipes)) => {
+                ui.smod_status = "Recipes installed: restart CS Engine to activate".into();
+                return Some(horizon_mods::sunrise_content::MOD_ID);
+            }
         }
+        None
     }
 }
 #[cfg(test)]
@@ -141,7 +169,7 @@ mod tests {
         let mut ui = horizon_client::options_ui::OptionsUi::default();
         let dir = std::env::temp_dir().join(format!("cs-catalog-live-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-        assert!(catalog.download(0, dir.clone()));
+        assert!(catalog.download(0, dir.clone(), dir.join("mods")));
         let deadline = std::time::Instant::now() + Duration::from_secs(120);
         while catalog.pending.is_some() && std::time::Instant::now() < deadline {
             catalog.poll(&mut ui);
@@ -171,7 +199,21 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("cs-sunrise-content-{}-{}", std::process::id(),
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
         std::fs::create_dir_all(&scratch).unwrap();
-        let path = scratch.join("jrftl.hmod"); std::fs::write(&path, hmod).unwrap();
+        let p = index.projects.iter().position(|p| p.id == horizon_mods::sunrise_content::PROJECT).unwrap();
+        let r = index.projects[p].releases.iter().position(|r| r.version == horizon_mods::sunrise_content::VERSION).unwrap();
+        let mut catalog = Catalog { index: Some(Arc::new(index)), choices: vec![(p, r)], pending: None };
+        let mut ui = horizon_client::options_ui::OptionsUi::default();
+        let mods_dir = scratch.join("horizon-mods");
+        assert!(catalog.download(0, scratch.join("sunrise-downloads"), mods_dir.clone()));
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        let mut installed = None;
+        while catalog.pending.is_some() && std::time::Instant::now() < deadline {
+            installed = catalog.poll(&mut ui).or(installed);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(installed, Some("jrftl"), "{}", ui.smod_status);
+        let path = mods_dir.join("sunrise-jrftl-0.1.1.hmod");
+        assert_eq!(std::fs::read(&path).unwrap(), hmod);
         let parsed = horizon_mods::Package::read(&path).unwrap();
         let content = horizon_mods::Content::read(&path, &parsed.manifest).unwrap();
         let mods = [horizon_client::mod_content::ContentMod { id: parsed.manifest.id.clone(), content }];
