@@ -1,0 +1,54 @@
+# Isolated baseline only: does not publish an APK, change the existing CS release,
+# invoke Starling services, or run untrusted mod source. The next phase ports CS host.
+name: CS Starling Sunrise baseline
+on:
+  push:
+    branches: [cs-starling-port]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cs-starling-baseline-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    name: ARM64 staged Sunrise baseline (not CS host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Android SDK and NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+      - name: Sunrise-pinned Rust and Android tools
+        run: |
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cs-starling-sunrise-arm64-baseline
+      - name: Stage the game for native mod API
+        run: |
+          staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
+          rsync -a --delete --exclude .git --exclude target "$staged/" ./
+          ls functions.json internals.json loops.json
+      - name: Prepare dynamic native mod SDK
+        run: python3 tools/android_native_sdk.py prepare
+      - name: Check Android game and native API
+        env:
+          RUSTFLAGS: '-C prefer-dynamic'
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check
+      - name: Build ARM64 upstream baseline APK (not published)
+        env:
+          RUSTFLAGS: '-C prefer-dynamic'
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
