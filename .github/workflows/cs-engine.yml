@@ -91,6 +91,7 @@ jobs:
           cargo test -p horizon-client-render --lib graphics
           cargo test -p horizon-client-render --lib gfx::upload_budget
           cargo test -p horizon-mods --features sunrise-registry --lib sunrise_registry::tests
+          cargo test -p horizon-mods --features sunrise-registry --lib smod_inspect::tests
           cargo test -p horizon-client --no-default-features --lib perf_overlay::tests
           cargo test -p horizon-client-render --lib title_edition
           cargo test -p horizon-client-render --lib crash

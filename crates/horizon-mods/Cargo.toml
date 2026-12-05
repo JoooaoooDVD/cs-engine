@@ -39,7 +39,7 @@ pack = ["dep:wit-component", "dep:wit-parser"]
 # The mod registry's index (docs/api/mod-index.md): the launcher, the registry server and its CI.
 index = ["dep:sha2", "dep:minisign-verify", "dep:horizon-shader-api", "dep:wasmparser"]
 # Sunrise v2 is a separate signed format; enabling it does not enable a runtime.
-sunrise-registry = ["dep:minisign-verify"]
+sunrise-registry = ["dep:minisign-verify", "dep:sha2"]
 
 # Runs real mods: `cargo test -p horizon-mods --features runtime,pack`.
 [[test]]

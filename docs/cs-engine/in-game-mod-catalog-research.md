@@ -164,3 +164,25 @@ release still contains no downloaded Locator Heads mod. A subsequent probe also
 builds (but does not publish) a modded ARM64 library; its result must be checked
 in Actions. The in-game browser, native artifact distribution/verification and
 real-device tests remain unimplemented.
+
+## `.smod` inspection versus execution
+
+The optional `sunrise-registry` code is linked in CS's client build. It checks
+Sunrise's signed index and can **inspect**, without extraction, `.smod` bytes
+against a registry release's size, SHA-256, in-game ID, version and package
+kind. It bounds size and entry counts, checks the manifest and rejects common
+unsafe or aliased archive paths. `tools/probe_starling_mods.py` verifies real
+GitHub assets, including Clumps against the live signed registry. These checks
+are deliberately not an installer or proof that any code is safe to run: ZIP
+admission needs more work before mounting/extraction (including hidden ZIP
+entries and platform-specific aliases), and a signature is not freshness or a
+sandbox. No `.smod` native execution, in-game download, icon UI, dependency
+resolution or dynamic native-host ABI is provided by this module. CS must
+continue to label all `.smod` releases unsupported until the required runtime
+and exact-CS build chain exist.
+
+Sunrise's native host depends on a broad, newer engine-specific mod API and
+client, not just its ZIP format. The current Sunrise and Starling repositories
+have additional licence terms; evaluate compatibility with the complete CS
+product and obtain any required permission before importing their code. These
+inspection routines are independently implemented and do not import that code.

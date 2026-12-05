@@ -17,6 +17,9 @@ pub struct Index {
 #[derive(Debug, Deserialize)]
 pub struct Project {
     pub id: String,
+    /// In-game mod ID; the registry's project ID is a different identifier.
+    #[serde(rename = "mod", default)]
+    pub mod_id: Option<String>,
     pub kind: String,
     pub name: String,
     #[serde(default)]
@@ -83,6 +86,44 @@ fn parse_with_key(bytes: &[u8], key: &str) -> Result<Index, String> {
         ));
     }
     Ok(index)
+}
+
+impl Index {
+    /// Inspect bytes against a release entry from this index. Call this only on
+    /// an index returned by `parse_signed`; this validates integrity and identity,
+    /// not freshness, safety, native-code trust, installation or CS compatibility.
+    pub fn inspect_smod(
+        &self,
+        project_id: &str,
+        version: &str,
+        bytes: &[u8],
+    ) -> Result<crate::smod_inspect::Inspection, String> {
+        let mut projects = self.projects.iter().filter(|p| p.id == project_id);
+        let project = projects.next().ok_or("project not in registry")?;
+        if projects.next().is_some() {
+            return Err("duplicate registry project ID".into());
+        }
+        let mut releases = project.releases.iter().filter(|r| r.version == version);
+        let release = releases.next().ok_or("version not in registry")?;
+        if releases.next().is_some() {
+            return Err("duplicate registry release version".into());
+        }
+        let id = project
+            .mod_id
+            .as_deref()
+            .ok_or("registry project has no mod ID")?;
+        let inspection = crate::smod_inspect::inspect(
+            bytes,
+            release.file.size,
+            &release.file.sha256,
+            id,
+            &release.version,
+        )?;
+        match (project.kind.as_str(), inspection.native.is_some()) {
+            ("native-mod", true) | ("mod", false) => Ok(inspection),
+            _ => Err("package kind differs from registry entry".into()),
+        }
+    }
 }
 
 /// CS has neither Sunrise's content loader nor its matching native host/build

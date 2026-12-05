@@ -18,6 +18,7 @@ ASSETS = [
     ("SkyeSlav/letmein", "v1.2.1", "letmein-1.2.1.smod", "d379e087433e60628dba7b48be39789c612e5113933612edfaac24d171109feb"),
     ("SkyeSlav/locator-heads", "v1.0.0", "locator-heads-1.0.0.hnmod", "107a97a227eaedc0265d93187d46d7c7cb6770e3276d6f00b4b16649c00e7db3"),
     ("SkyeSlav/locator-heads", "v1.1.1", "locator_heads-1.1.1.smod", "bc33b6292e4adf52b1ffa55a719d3a710a3a26a53239116eea67923a87b38b79"),
+    ("arismoko/sunrise-ports", "clumps/v0.5.1", "clumps-0.5.1.smod", "77a7f8cd49384953d4e2a99f82438c5d903d0617bfb8f19bc35d0754fcee8243"),
 ]
 
 
@@ -32,8 +33,18 @@ def main():
                 raise ValueError(f"{name}: size or pinned SHA-256 mismatch")
             (Path(temp) / name).write_bytes(data)
             print(f"Verified {name}", flush=True)
-        env = {**os.environ, "CS_STARLING_ARTIFACT_DIR": temp}
+        request = urllib.request.Request("https://sunrise-org.github.io/sunrise-mods/v2/index.signed", headers={"User-Agent": "CS-Engine-compatibility-probe"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            index = response.read(16 * 1024 * 1024 + 1)
+        if len(index) > 16 * 1024 * 1024:
+            raise ValueError("Sunrise registry exceeds size limit")
+        index_file = Path(temp) / "index.signed"
+        index_file.write_bytes(index)
+        env = {**os.environ, "CS_STARLING_ARTIFACT_DIR": temp,
+               "CS_SMOD_SIGNED_SNAPSHOT": str(index_file),
+               "CS_SMOD_REGISTRY_PACKAGE": str(Path(temp) / "clumps-0.5.1.smod")}
         subprocess.run(["cargo", "test", "-p", "horizon-mods", "--features", "index", "--test", "starling_real_packages", "--", "--nocapture"], cwd=ROOT, env=env, check=True)
+        subprocess.run(["cargo", "test", "-p", "horizon-mods", "--features", "sunrise-registry", "--lib", "smod_inspect::tests", "--", "--nocapture"], cwd=ROOT, env=env, check=True)
 
 
 if __name__ == "__main__":
