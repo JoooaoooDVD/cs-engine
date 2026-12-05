@@ -6,5 +6,5 @@ license.workspace = true
 publish = false
 
 [dependencies]
-sunrise-client-lib = { path = "../../crates/sunrise-client-lib" }
+sunrise-client-lib = { path = "../../crates/sunrise-client-lib", default-features = false }
 sunrise-assets = { path = "../../crates/sunrise-assets" }
