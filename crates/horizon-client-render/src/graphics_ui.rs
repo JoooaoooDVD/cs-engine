@@ -940,6 +940,41 @@ impl PhoneProfile {
     }
     fn apply(self, settings: &mut Settings) {
         crate::graphics::apply_preset_for_platform(self.preset(), settings, true);
+        // Make profile-controlled rendering deterministic even after an older
+        // custom setup. Keep FPS cap, VSync, battery mode and overlay as chosen.
+        let graphics = &mut settings.horizon;
+        graphics.lod_distance = 0;
+        graphics.far_detail = FarDetail::Full;
+        graphics.fxaa = false;
+        graphics.taa = false;
+        graphics.upscaling = Upscaling::Native;
+        graphics.workers = 0;
+    }
+
+    /// A starting point based on OS-reported usable RAM, not GPU capability.
+    /// Hardware reservation means a 4/6/8 GB device reports slightly less.
+    fn from_meminfo(text: &str) -> Option<Self> {
+        let mut fields = text
+            .lines()
+            .find(|line| line.starts_with("MemTotal:"))?
+            .split_whitespace();
+        if fields.next()? != "MemTotal:" {
+            return None;
+        }
+        let kib: u64 = fields.next()?.parse().ok()?;
+        if fields.next()? != "kB" || kib == 0 {
+            return None;
+        }
+        const GIB_KIB: u64 = 1024 * 1024;
+        Some(if kib < 5 * GIB_KIB {
+            Self::Gb4
+        } else if kib < 7 * GIB_KIB {
+            Self::Gb6
+        } else if kib < 10 * GIB_KIB {
+            Self::Gb8
+        } else {
+            Self::HighEnd
+        })
     }
 }
 
@@ -949,6 +984,7 @@ enum Target {
     Button(Action),
     Tab(GraphicsTab),
     PhoneProfile(PhoneProfile),
+    DetectPhone,
 }
 struct Widget {
     x: f32,
@@ -965,8 +1001,8 @@ pub struct GraphicsUi {
     scroll: ui::Scroll,
     dragging: Option<Item>,
     tab: GraphicsTab,
-    /// Subtle moving accent; it never changes hit targets or settings.
-    opened: Option<std::time::Instant>,
+    /// A visible confirmation (or error) after applying an Auto Setup.
+    setup_status: Option<String>,
     /// The key binding the options screen is waiting on (`Action::BindKey`).
     pub binding: Option<&'static str>,
 }
@@ -975,7 +1011,17 @@ impl GraphicsUi {
     pub fn reset(&mut self) {
         self.scroll = ui::Scroll::default();
         self.dragging = None;
-        self.opened = Some(std::time::Instant::now());
+        self.setup_status = None;
+    }
+    fn apply_auto_setup(&mut self, settings: &mut Settings, meminfo: Option<&str>) -> Vec<Action> {
+        if let Some(profile) = meminfo.and_then(PhoneProfile::from_meminfo) {
+            profile.apply(settings);
+            self.setup_status = Some(format!("Auto: {} profile applied", profile.label()));
+            vec![Action::ButtonClick, Action::Changed]
+        } else {
+            self.setup_status = Some("RAM unavailable: choose a profile".into());
+            vec![Action::ButtonClick]
+        }
     }
     /// The scrollbar's column: right of the descriptions.
     fn scrollbar_x(w: f32) -> f32 {
@@ -1065,11 +1111,18 @@ impl GraphicsUi {
             }
         }
         if cfg!(target_os = "android") && level == Level::Simple {
-            let width = ((w - 16.0) / 4.0).min(100.0);
-            let left = (w - 4.0 * width) / 2.0;
+            let width = ((w - 16.0) / 5.0).min(85.0);
+            let left = (w - 5.0 * width) / 2.0;
+            widgets.push(Widget {
+                x: left,
+                y: STYLE.band + 1.0,
+                w: width - 2.0,
+                target: Target::DetectPhone,
+                list: false,
+            });
             for (index, profile) in PhoneProfile::ALL.into_iter().enumerate() {
                 widgets.push(Widget {
-                    x: left + index as f32 * width,
+                    x: left + (index + 1) as f32 * width,
                     y: STYLE.band + 1.0,
                     w: width - 2.0,
                     target: Target::PhoneProfile(profile),
@@ -1195,6 +1248,16 @@ impl GraphicsUi {
                         description(item, s, text),
                     );
                 }
+                Target::DetectPhone => {
+                    STYLE.button(
+                        batch,
+                        atlas,
+                        (wd.x, wd.y, wd.w),
+                        &Text::literal(lang::get("Auto")),
+                        hover,
+                        true,
+                    );
+                }
                 Target::PhoneProfile(profile) => {
                     let selected = s.horizon.preset == profile.preset();
                     STYLE.button(
@@ -1205,16 +1268,6 @@ impl GraphicsUi {
                         hover || selected,
                         true,
                     );
-                    if selected {
-                        batch.fill(
-                            atlas,
-                            wd.x,
-                            wd.y + 18.0,
-                            wd.w,
-                            2.0,
-                            crate::hud::rgba(90, 220, 255, 255),
-                        );
-                    }
                 }
                 Target::Tab(tab) => {
                     let label = if tab == self.tab {
@@ -1230,16 +1283,6 @@ impl GraphicsUi {
                         hover,
                         true,
                     );
-                    if tab == self.tab && cfg!(target_os = "android") {
-                        batch.fill(
-                            atlas,
-                            wd.x,
-                            wd.y + 19.0,
-                            wd.w,
-                            1.0,
-                            crate::hud::rgba(64, 205, 255, 255),
-                        );
-                    }
                 }
                 Target::Button(action) => {
                     let label = match action {
@@ -1269,30 +1312,18 @@ impl GraphicsUi {
             self.scroll.amount,
         );
         let title = match level {
-            Level::Simple if cfg!(target_os = "android") => "VIDEO SETTINGS  |  AUTO SETUP",
-            Level::Advanced if cfg!(target_os = "android") => "CS ENGINE | ADVANCED",
+            Level::Simple if cfg!(target_os = "android") => "Auto Setup: Auto or choose device",
+            Level::Advanced if cfg!(target_os = "android") => "Advanced Graphics",
             Level::Simple => "Graphics",
             Level::Advanced => "Graphics: Advanced",
             Level::Hdr => "Graphics: HDR",
         };
+        let title = if cfg!(target_os = "android") && level == Level::Simple {
+            self.setup_status.as_deref().unwrap_or(title)
+        } else {
+            title
+        };
         STYLE.title(batch, atlas, &Text::literal(lang::get(title)));
-        if cfg!(target_os = "android") {
-            let elapsed = self
-                .opened
-                .get_or_insert_with(std::time::Instant::now)
-                .elapsed()
-                .as_secs_f32();
-            let pulse = (elapsed * 1.6).sin() * 0.5 + 0.5;
-            let line = 36.0 + 20.0 * pulse;
-            batch.fill(
-                atlas,
-                (w - line) / 2.0,
-                27.0,
-                line,
-                1.0,
-                crate::hud::rgba(100, 220, 235, 180),
-            );
-        }
         if let Some(lines) = tooltip {
             ui::tooltip(batch, atlas, &lines, cursor);
         }
@@ -1345,8 +1376,13 @@ impl GraphicsUi {
             }
             return match wd.target {
                 Target::Button(action) => vec![Action::ButtonClick, action],
+                Target::DetectPhone => {
+                    let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
+                    self.apply_auto_setup(s, meminfo.as_deref())
+                }
                 Target::PhoneProfile(profile) => {
                     profile.apply(s);
+                    self.setup_status = Some(format!("{} profile applied", profile.label()));
                     vec![Action::ButtonClick, Action::Changed]
                 }
                 Target::Tab(tab) => {
@@ -1424,10 +1460,58 @@ mod tests {
     }
 
     #[test]
+    fn auto_setup_recognizes_usable_ram_and_rejects_bad_data() {
+        let info = |kib| format!("MemTotal:       {kib} kB\nMemFree: 999 kB\n");
+        assert_eq!(
+            PhoneProfile::from_meminfo(&info(3_800_000)),
+            Some(PhoneProfile::Gb4)
+        );
+        assert_eq!(
+            PhoneProfile::from_meminfo(&info(5_800_000)),
+            Some(PhoneProfile::Gb6)
+        );
+        assert_eq!(
+            PhoneProfile::from_meminfo(&info(7_800_000)),
+            Some(PhoneProfile::Gb8)
+        );
+        assert_eq!(
+            PhoneProfile::from_meminfo(&info(11_800_000)),
+            Some(PhoneProfile::HighEnd)
+        );
+        for invalid in ["", "MemTotal: 0 kB", "MemTotal: bogus kB", "MemTotal: 9 MB"] {
+            assert_eq!(PhoneProfile::from_meminfo(invalid), None);
+        }
+    }
+
+    #[test]
+    fn automatic_setup_applies_once_and_fails_without_changing_settings() {
+        let mut ui = GraphicsUi::default();
+        let mut settings = Settings::default();
+        settings.render_distance = 20;
+        assert_eq!(
+            ui.apply_auto_setup(&mut settings, None),
+            vec![Action::ButtonClick]
+        );
+        assert_eq!(settings.render_distance, 20);
+        assert!(ui.setup_status.as_deref().unwrap().contains("choose"));
+        assert_eq!(
+            ui.apply_auto_setup(&mut settings, Some("MemTotal: 5800000 kB")),
+            vec![Action::ButtonClick, Action::Changed]
+        );
+        assert_eq!(settings.render_distance, 8);
+        assert_eq!(settings.horizon.resolution_scale, 80);
+        assert!(ui.setup_status.as_deref().unwrap().contains("6 GB"));
+    }
+
+    #[test]
     fn phone_profiles_apply_and_can_be_saved() {
         let mut s = Settings::default();
         s.horizon.overlay = Overlay::Graph;
         s.horizon.battery = true;
+        s.horizon.lod_distance = 1024;
+        s.horizon.taa = true;
+        s.horizon.upscaling = Upscaling::Performance;
+        s.horizon.workers = 12;
         for (profile, distance, scale) in [
             (PhoneProfile::Gb4, 4, 70),
             (PhoneProfile::Gb6, 8, 80),
@@ -1438,6 +1522,10 @@ mod tests {
             assert_eq!(s.horizon.preset, profile.preset());
             assert_eq!(s.render_distance, distance);
             assert_eq!(s.horizon.resolution_scale, scale);
+            assert_eq!(s.horizon.lod_distance, 0);
+            assert!(!s.horizon.taa);
+            assert_eq!(s.horizon.upscaling, Upscaling::Native);
+            assert_eq!(s.horizon.workers, 0);
             assert_eq!(s.horizon.overlay, Overlay::Graph);
             assert!(s.horizon.battery);
             assert_eq!(

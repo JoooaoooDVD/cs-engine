@@ -14410,7 +14410,8 @@ impl Game<'_> {
     fn menu_blur(&self) -> Option<f32> {
         // Android video settings deliberately show the live, unblurred world.
         if cfg!(target_os = "android") && self.player.is_some() && self.screen == Screen::Options
-            && matches!(self.ui.options.page(), horizon_client::options_ui::Page::Graphics
+            && matches!(self.ui.options.page(), horizon_client::options_ui::Page::Video
+                | horizon_client::options_ui::Page::Graphics
                 | horizon_client::options_ui::Page::GraphicsAdvanced
                 | horizon_client::options_ui::Page::GraphicsHdr)
         {

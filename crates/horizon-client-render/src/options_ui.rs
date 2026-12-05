@@ -983,6 +983,7 @@ impl Opt {
         if self.affects_preset() {
             s.graphics_preset = "custom".into();
         }
+        mark_android_setup_changed(self, s, cfg!(target_os = "android"));
     }
     fn affects_preset(self) -> bool {
         matches!(
@@ -1246,6 +1247,13 @@ impl Opt {
         if self.affects_preset() {
             s.graphics_preset = "custom".into();
         }
+        mark_android_setup_changed(self, s, cfg!(target_os = "android"));
+    }
+}
+/// Vanilla's Video Settings must also invalidate the selected phone profile.
+fn mark_android_setup_changed(opt: Opt, s: &mut Settings, android: bool) {
+    if android && (opt.affects_preset() || opt == Opt::Preset) {
+        s.horizon.preset = crate::graphics::Preset::Custom;
     }
 }
 const PRESETS: [&str; 4] = ["fast", "fancy", "fabulous", "custom"];
@@ -2064,7 +2072,11 @@ impl OptionsUi {
                         0.0,
                         0.0,
                         150.0,
-                        tr("horizon.pages.open.horizon_graphics"),
+                        if cfg!(target_os = "android") {
+                            Text::literal("Auto Setup...")
+                        } else {
+                            tr("horizon.pages.open.horizon_graphics")
+                        },
                         Act::Push(Page::Graphics),
                     ),
                     Some(button(
@@ -2076,17 +2088,22 @@ impl OptionsUi {
                     )),
                 )];
                 rows.push(Row::Header("options.video.display.header"));
-                rows.push(Row::Big(Opt::ExclusiveMode));
-                rows.extend(pairs(&[
-                    Opt::MaxFps,
-                    Opt::Vsync,
-                    Opt::InactivityFps,
-                    Opt::GuiScale,
-                    Opt::Fullscreen,
-                    Opt::ExclusiveFullscreen,
-                    Opt::Gamma,
-                    Opt::GraphicsBackend,
-                ]));
+                if cfg!(target_os = "android") {
+                    // The CS host owns surface/backend and fullscreen selection.
+                    rows.extend(pairs(&[Opt::MaxFps, Opt::Vsync, Opt::GuiScale, Opt::Gamma]));
+                } else {
+                    rows.push(Row::Big(Opt::ExclusiveMode));
+                    rows.extend(pairs(&[
+                        Opt::MaxFps,
+                        Opt::Vsync,
+                        Opt::InactivityFps,
+                        Opt::GuiScale,
+                        Opt::Fullscreen,
+                        Opt::ExclusiveFullscreen,
+                        Opt::Gamma,
+                        Opt::GraphicsBackend,
+                    ]));
+                }
                 rows.push(Row::Header("options.video.quality.header"));
                 rows.push(Row::Big(Opt::Preset));
                 rows.extend(pairs(&[
@@ -2410,14 +2427,7 @@ impl OptionsUi {
                 let entries = [
                     ("options.skinCustomisation", Some(Page::Skin)),
                     ("options.sounds", Some(Page::Sound)),
-                    (
-                        "options.video",
-                        Some(if cfg!(target_os = "android") {
-                            Page::GraphicsAdvanced
-                        } else {
-                            Page::Video
-                        }),
-                    ),
+                    ("options.video", Some(Page::Video)),
                     ("options.controls", Some(Page::Controls)),
                     (
                         "options.language",
@@ -3044,9 +3054,15 @@ impl OptionsUi {
         }
         let (widgets, top, bottom, content) = self.layout(s, w, h);
         let in_world = self.in_world;
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+        let transparent_video =
+            cfg!(target_os = "android") && in_world && self.page() == Page::Video;
+        if transparent_video {
+            batch.fill(atlas, 0.0, 0.0, w, h, rgba(0, 0, 0, 100));
+        } else {
+            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+        }
         let list = bottom > top;
-        if list {
+        if list && !transparent_video {
             ui::list_background(batch, atlas, top, bottom, in_world);
         }
         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
@@ -5650,6 +5666,55 @@ mod tests {
     }
 
     #[test]
+    fn graphics_phone_profile_is_invalidated_by_vanilla_quality_controls() {
+        let mut settings = Settings::default();
+        settings.horizon.preset = crate::graphics::Preset::Balanced;
+        mark_android_setup_changed(Opt::Vsync, &mut settings, true);
+        assert_eq!(settings.horizon.preset, crate::graphics::Preset::Balanced);
+        mark_android_setup_changed(Opt::RenderDistance, &mut settings, true);
+        assert_eq!(settings.horizon.preset, crate::graphics::Preset::Custom);
+        settings.horizon.preset = crate::graphics::Preset::Quality;
+        mark_android_setup_changed(Opt::Preset, &mut settings, true);
+        assert_eq!(settings.horizon.preset, crate::graphics::Preset::Custom);
+        settings.horizon.preset = crate::graphics::Preset::Quality;
+        mark_android_setup_changed(Opt::RenderDistance, &mut settings, false);
+        assert_eq!(settings.horizon.preset, crate::graphics::Preset::Quality);
+    }
+
+    #[test]
+    fn graphics_video_navigation_exposes_setup_from_options() {
+        let settings = Settings::default();
+        let mut ui = OptionsUi::default();
+        let (main, _, _, _) = ui.layout(&settings, 427.0, 240.0);
+        assert!(main.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button {
+                act: Act::Push(Page::Video),
+                active: true,
+                ..
+            }
+        )));
+        ui.push(Page::Video);
+        let (video, _, _, _) = ui.layout(&settings, 427.0, 240.0);
+        assert!(video.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button {
+                act: Act::Push(Page::Graphics),
+                active: true,
+                ..
+            }
+        )));
+        assert!(video.iter().any(|w| matches!(
+            &w.kind,
+            WKind::Button {
+                act: Act::Push(Page::GraphicsAdvanced),
+                active: true,
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn horizon_settings_hang_off_options_and_reach_every_horizon_page() {
         let s = Settings::default();
         let mut ui = OptionsUi::default();
@@ -5670,6 +5735,10 @@ mod tests {
         // Vanilla's Options buttons, Horizon's two in the Telemetry and Credits slots, then
         // Credits & Attribution (WinScreen's credits).
         let main = pushes(&mut ui);
+        assert!(
+            main.contains(&Page::Video),
+            "Video Settings must open the vanilla video page"
+        );
         assert_eq!(
             &main[main.len() - 3..],
             [Page::Horizon, Page::Mods, Page::Credits]
