@@ -1,6 +1,10 @@
 [workspace]
 exclude = ["crates/sunrise-telemetry-server", "crates/sunrise-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/android-activity", "third_party/winit", "third_party/ndk-context", "tools/fixtures/paper-trace-mod", "tools/fixtures/mod-pipeline-bench"]
 members = [
+    "crates/cs-brand",
+    "crates/cs-e4mc-android",
+    "crates/cs-friends",
+    "crates/horizon-e4mc",
     "crates/starling-catalog",
     "crates/starling-platform",
     "crates/sunrise-mod-vocab",

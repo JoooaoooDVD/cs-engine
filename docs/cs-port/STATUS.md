@@ -34,3 +34,15 @@ this into the MIT-licensed CS main while presenting the result as MIT-only.
 `tools/cs-launch-contract` captures and tests the existing launcher intent's
 JSON shape and defaults without logging sessions. It is not wired into the game;
 it does not validate paths or prepare resources and is not a working bridge.
+
+The original CS identity crate, CS Friends backend and e4mc relay crate are now
+in this branch and exposed to the Sunrise client. This is code integration only:
+no CS Friends screen, world-sharing flow or CS Launcher bridge is connected yet.
+The existing friends token generator uses process/time based entropy and needs a
+security review before the CS Friends backend is made user-accessible.
+
+The CI now builds a `.so` set, not an APK. Because Sunrise's native SDK uses
+multiple dynamically linked Rust libraries, it also collects the dependency
+closure and checks the emulated TLS runtime. Its experimental artifact is
+explicitly marked not compatible with CS Launcher; a filename change alone is
+not a host bridge. This is not a release and does not include engine data.

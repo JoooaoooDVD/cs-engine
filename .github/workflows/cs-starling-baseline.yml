@@ -1,5 +1,5 @@
-# Isolated baseline only: does not publish an APK, change the existing CS release,
-# invoke Starling services, or run untrusted mod source. The next phase ports CS host.
+# Experimental library-only port: does not publish or change the existing CS release,
+# invoke Starling services, or run untrusted mod source. This is not the CS host yet.
 name: CS Starling Sunrise baseline
 on:
   push:
@@ -22,6 +22,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test old launcher JSON contract (bridge not wired)
         run: cargo test --manifest-path tools/cs-launch-contract/Cargo.toml
+  cs-components:
+    name: CS branding, friends backend and e4mc unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test CS components
+        run: cargo test -p cs-brand -p cs-friends -p horizon-e4mc
   android:
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04
@@ -59,7 +70,17 @@ jobs:
         env:
           RUSTFLAGS: '-C prefer-dynamic'
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check
-      - name: Build ARM64 upstream baseline APK (not published)
+      - name: Build ARM64 game library (no APK)
         env:
           RUSTFLAGS: '-C prefer-dynamic'
-        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --library-only
+      - name: Collect and check library dependency closure
+        env:
+          RUSTFLAGS: '-C prefer-dynamic'
+        run: python3 tools/cs_port/package_libraries.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EXPERIMENTAL-NOT-CS-LAUNCHER-READY-arm64
+          path: target/cs-port-experimental/
+          if-no-files-found: error
+          retention-days: 7

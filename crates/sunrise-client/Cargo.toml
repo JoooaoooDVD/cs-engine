@@ -13,6 +13,10 @@ autotests = false
 sunrise-mod-api-gen = { path = "../sunrise-mod-api-gen" }
 
 [dependencies]
+# CS components are exposed for the in-game port; no UI or network starts implicitly.
+cs-brand = { path = "../cs-brand" }
+cs-friends = { path = "../cs-friends" }
+horizon-e4mc = { path = "../horizon-e4mc" }
 cap-fs-ext = "3.4.6"
 cap-std = "3.4.6"
 sunrise-hooks = { path = "../sunrise-hooks" }

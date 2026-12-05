@@ -4,6 +4,10 @@
 // launcher's horizon-mixins then rejects every native mod targeting this crate (#8169).
 #![cfg_attr(not(target_os = "android"), forbid(unsafe_code))]
 extern crate self as sunrise_client;
+// CS integrations: actual game screens and world hosting are ported separately.
+pub use cs_brand;
+pub use cs_friends;
+pub use horizon_e4mc as cs_e4mc;
 pub use sunrise_client_lib::carrier_store;
 pub use sunrise_client_lib::*;
 #[cfg(target_os = "android")]
