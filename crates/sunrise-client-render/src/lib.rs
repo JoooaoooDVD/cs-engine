@@ -175,6 +175,8 @@ pub mod test_block;
 pub mod test_instance_block;
 pub mod testgen;
 pub mod title_edition;
+/// CS Engine edition sprite, adapted from the player's vanilla texture.
+pub mod cs_title_edition;
 pub mod touch;
 pub mod trims;
 pub mod ui;

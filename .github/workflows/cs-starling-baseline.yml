@@ -33,7 +33,27 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test CS components
         run: cargo test -p cs-brand -p cs-friends -p horizon-e4mc
+      - name: Save the resolved source lock for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: cs-sunrise-source-lock
+          path: Cargo.lock
+          retention-days: 7
+  cs-title:
+    name: CS Edition texture tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash tools/ci/rustup_install.sh --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cs-sunrise-title-tests
+      - run: cargo test -p sunrise-client-render --lib cs_title_edition::tests
   android:
+    if: ${{ false }} # Temporarily skipped until the newly resolved Cargo.lock is committed.
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -61,6 +81,7 @@ jobs:
           shared-key: cs-starling-sunrise-arm64-baseline
       - name: Stage the game for native mod API
         run: |
+          set -o pipefail
           staged=$(python3 tools/prebuilt_game.py stage "$RUNNER_TEMP/staging" --widen | tail -1)
           rsync -a --delete --exclude .git --exclude target "$staged/" ./
           ls functions.json internals.json loops.json

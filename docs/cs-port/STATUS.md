@@ -46,3 +46,8 @@ multiple dynamically linked Rust libraries, it also collects the dependency
 closure and checks the emulated TLS runtime. Its experimental artifact is
 explicitly marked not compatible with CS Launcher; a filename change alone is
 not a host bridge. This is not a release and does not include engine data.
+
+The CS EDITION sprite generator and atlas hook are ported from CS Engine. It
+changes only the known vanilla texture, preserving a resource pack's own
+edition banner. The automated texture tests do not substitute for a phone
+visual check.

@@ -439,13 +439,12 @@ impl HudAtlas {
         let touch = builtin_touch_sprites(&images);
         images.extend(touch);
         images.extend(android_utility_sprites(&images));
-        // Starling: the title screen's "JAVA EDITION" banner reads "RUST EDITION", as before
-        // the sync with Sunrise (which draws vanilla's banner).
+        // CS Engine: use our textured CS EDITION only for the original vanilla banner.
         if let Some(edition) = images
             .iter_mut()
-            .find(|i| i.0 == crate::title_edition::SPRITE)
+            .find(|i| i.0 == crate::cs_title_edition::SPRITE)
             && let Some(pixels) =
-                crate::title_edition::rust_edition(edition.1, edition.2, &edition.3)
+                crate::cs_title_edition::cs_edition(edition.1, edition.2, &edition.3)
         {
             edition.3 = pixels;
         }
