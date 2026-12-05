@@ -112,3 +112,36 @@ A dynamic `.so` from a different engine build must not be loaded just because
 its package or architecture matches. Before enabling browser downloads as
 runnable mods, demonstrate at least one exact-CS-build ARM64 native build,
 launcher loading/recovery, gameplay behavior and a verified artifact chain.
+
+## Experimental Locator Heads port (not yet compatible)
+
+CS now has narrow `gui_layer_pre` and `gui_layer_post` source hooks for the
+`minecraft:contextual_info_bar` layer. Pre can cancel the original contextual
+bar; post still runs. Mount hearts and health remain outside that cancellation.
+This is a CS extension only: it does **not** raise or imply Horizon native API
+139, and the release-time `hooks` guard still rejects packages requiring 139.
+Locator Heads is pinned to internal game fields too; the two named hooks do not
+establish its source, ABI, compilation, security, or gameplay compatibility.
+The stock engine continues to call no-op hooks. No mod has been enabled.
+
+After adding the hooks, a real Locator Heads planner attempt did not finish
+within 90 seconds with a 1.35 GB virtual-memory limit; no pass is claimed. The
+unmodified host engine compiled with `cargo check -p horizon-client
+--no-default-features --lib` after the extension. Offline tests check hook
+placement, catalog naming, staging paths, pinned hashes, and revision handling.
+They are not GPU or Android tests.
+
+`Native mod compatibility probe` is a manually dispatched, read-only GitHub
+Actions workflow. It downloads a SHA-256-pinned upstream Locator Heads source
+bundle, applies the experimental re-pin in an isolated runner with the exact
+pinned mixin tool and type-checks the modded source for arm64 CS host. It never
+publishes artifacts, and intentionally does not report the mod compatible merely
+because it can be downloaded or parsed. It executes the pinned third-party
+native source and its dependencies during compilation, so it must run on a
+throwaway runner without write credentials or secrets. Even a green type check
+would still need a real modded Android build and device gameplay checks.
+
+The mixin tool's upstream repository previously returned 404. The build script
+now attempts an independently hosted GitHub mirror **at the same exact pinned
+commit** only after upstream installation fails; if both fail, the build fails.
+The mirror does not fix the separately unavailable old mod registry.

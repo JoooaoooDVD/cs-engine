@@ -1,0 +1,50 @@
+# Explicit, disposable probe only. Never publishes a game or mod artifact.
+name: Native mod compatibility probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  locator-heads:
+    name: Locator Heads v1.0.0 on CS Android (experimental)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 2
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      HORIZON_TELEMETRY_URL: "off"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install tools
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-linux-android
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+          "$SDKM" 'ndk;28.2.13676358' 'build-tools;35.0.0' > /dev/null
+      - name: Install exact CS mixin compiler
+        run: |
+          cargo install --locked --git https://github.com/arismoko/horizon-mixins \
+            --rev 4342a0bfbe71d4d14185528d64e496d6022f16a1 horizon-mixins-cli
+      - name: Download and verify the pinned source bundle
+        run: |
+          python3 tools/prepare_locator_probe.py "$RUNNER_TEMP/native-mods" "$GITHUB_SHA"
+          git rev-parse HEAD > .horizon-revision
+          # The mixin planner snapshots the source and refuses symlinks.
+          find . -path ./.git -prune -o -type l -print | while read -r link; do rm -f "$link"; done
+          cargo fetch
+          cargo metadata --format-version 1 --offline --locked > /dev/null
+      - name: Plan and stage source with the experimental mod
+        run: |
+          horizon-mixins apply --workspace "$GITHUB_WORKSPACE" \
+            --mods "$RUNNER_TEMP/native-mods" --out "$RUNNER_TEMP/cs-modded" \
+            > "$RUNNER_TEMP/mixin-result.json"
+          cat "$RUNNER_TEMP/mixin-result.json"
+      - name: Check modded CS Android source
+        working-directory: ${{ runner.temp }}/cs-modded
+        run: |
+          python3 tools/android_build.py --abi arm64-v8a --check --public --cs-host \
+            --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME_17_X64"

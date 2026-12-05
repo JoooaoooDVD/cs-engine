@@ -6,6 +6,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 MIXINS_GIT="https://github.com/horizon-rust/horizon-mixins"
+# Exact pinned revision only. The original organisation can be unavailable.
+MIXINS_MIRROR="https://github.com/arismoko/horizon-mixins"
 MIXINS_REV="${CS_MIXINS_REV:-4342a0bfbe71d4d14185528d64e496d6022f16a1}"
 MODS="$(cd .. && pwd)/cs-native-mods"
 STAGE="$(cd .. && pwd)/cs-engine-stage"
@@ -21,7 +23,10 @@ fi
 # Do not fetch the mixin compiler when the registry produced no bundles.
 BIN="$HOME/.cargo/bin/horizon-mixins"
 if [ ! -x "$BIN" ] || [ "$(cat "$HOME/.cargo/.horizon-mixins-rev" 2>/dev/null)" != "$MIXINS_REV" ]; then
-  cargo install --locked --git "$MIXINS_GIT" --rev "$MIXINS_REV" horizon-mixins-cli
+  if ! cargo install --force --locked --git "$MIXINS_GIT" --rev "$MIXINS_REV" horizon-mixins-cli; then
+    echo "::warning::Pinned mixin tool unavailable at upstream; trying GitHub mirror at the same commit"
+    cargo install --force --locked --git "$MIXINS_MIRROR" --rev "$MIXINS_REV" horizon-mixins-cli
+  fi
   echo "$MIXINS_REV" > "$HOME/.cargo/.horizon-mixins-rev"
 fi
 # The tool snapshots the whole tree and refuses symlinks; the repo keeps one convenience link.

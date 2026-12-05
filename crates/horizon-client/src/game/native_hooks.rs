@@ -719,6 +719,22 @@ impl Game<'_> {
     pub(super) fn native_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         let _ = (batch, corners);
     }
+    /// CS compatibility extension, not a claim of Horizon API 139: before
+    /// the contextual info bar. Setting `canceled` suppresses its original
+    /// jump/experience/locator bar but not unrelated health and mount hearts.
+    /// The post hook is still called. Other GUI layer IDs are not supported.
+    pub(super) fn native_gui_layer_pre(
+        &self,
+        layer: &str,
+        batch: &mut HudBatch,
+        canceled: &mut bool,
+    ) {
+        let _ = (layer, batch, canceled);
+    }
+    /// After the contextual info bar, including when pre canceled it.
+    pub(super) fn native_gui_layer_post(&self, layer: &str, batch: &mut HudBatch) {
+        let _ = (layer, batch);
+    }
     /// A player right-clicks the entity `entity` (`Entity.getId`) of type
     /// `kind` (`minecraft:cow`) with `self.hand`, holding `stack` (none in an
     /// empty hand): where `Player.interactOn` starts, before the entity's own

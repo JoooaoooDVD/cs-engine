@@ -7659,6 +7659,11 @@ impl Game<'_> {
                 self.experience_recent(),
             );
             use horizon_client::locator_bar::ContextualBar;
+            // CS compatibility: this extension covers only this layer, not
+            // every GUI layer in newer Horizon. Post runs even when canceled.
+            let contextual_layer = "minecraft:contextual_info_bar";
+            let mut contextual_canceled = false;
+            self.native_gui_layer_pre(contextual_layer, &mut batch, &mut contextual_canceled);
             // The mount's hearts (and the jump bar).
             let vehicle_hearts = if spectator {
                 0
@@ -7667,12 +7672,12 @@ impl Game<'_> {
                     &mut batch,
                     wi,
                     hi,
-                    contextual == ContextualBar::JumpableVehicle,
+                    contextual == ContextualBar::JumpableVehicle && !contextual_canceled,
                 )
             };
             // Without the survival bars only the mount's hearts raise it.
             bar_height = 39 + 10 * ((vehicle_hearts + 9) / 10);
-            if contextual == ContextualBar::Locator {
+            if contextual == ContextualBar::Locator && !contextual_canceled {
                 let (sprite, [x, y, w, h]) = horizon_client::locator_bar::background(wi, hi);
                 horizon_client::ui::nine_slice(
                     &mut batch,
@@ -7689,17 +7694,19 @@ impl Game<'_> {
                 && !spectator
                 && let Some(p) = &mut self.player
             {
-                let atlas = &self.gui.atlas;
-                let width = |s: &str| HudBatch::text_width(atlas, s) as i32;
-                let draws = hud_layout::experience(
-                    wi,
-                    hi,
-                    self.experience.progress,
-                    self.experience.level,
-                    contextual == ContextualBar::Experience,
-                    &width,
-                );
-                hud_layout::paint(&mut batch, atlas, &draws);
+                if !contextual_canceled {
+                    let atlas = &self.gui.atlas;
+                    let width = |s: &str| HudBatch::text_width(atlas, s) as i32;
+                    let draws = hud_layout::experience(
+                        wi,
+                        hi,
+                        self.experience.progress,
+                        self.experience.level,
+                        contextual == ContextualBar::Experience,
+                        &width,
+                    );
+                    hud_layout::paint(&mut batch, atlas, &draws);
+                }
                 let effects = &self.potions.effects;
                 let kind = if effects.get("poison").is_some() {
                     hud_layout::HeartKind::Poisoned
@@ -7764,10 +7771,11 @@ impl Game<'_> {
                     self.audio.capture = capture;
                 }
             }
-            if contextual == ContextualBar::Locator {
+            if contextual == ContextualBar::Locator && !contextual_canceled {
                 let draws = self.locator_bar_draws(wi, hi);
                 hud_layout::paint(&mut batch, &self.gui.atlas, &draws);
             }
+            self.native_gui_layer_post(contextual_layer, &mut batch);
             if !spectator {
                 self.draw_selected_name(&mut batch, bar_height, !self.creative);
             }

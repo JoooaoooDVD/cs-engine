@@ -84,6 +84,7 @@ jobs:
       - name: cargo test
         run: |
           python3 -m unittest discover -s tests -p test_cs_native_registry_fallback.py
+          python3 -m unittest discover -s tests -p test_cs_native_compat.py
           cargo test -p cs-brand -p horizon-core
           cargo test -p horizon-e4mc --lib -- opening_tests
           cargo test -p horizon-client-render --lib graphics
