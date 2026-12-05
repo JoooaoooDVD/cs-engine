@@ -53,7 +53,6 @@ jobs:
           shared-key: cs-sunrise-title-tests
       - run: cargo test -p sunrise-client-render --lib cs_title_edition::tests
   android:
-    if: ${{ false }} # Temporarily skipped until the newly resolved Cargo.lock is committed.
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04
     timeout-minutes: 180
@@ -79,6 +78,12 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: cs-starling-sunrise-arm64-baseline
+      - name: Build the CS Launcher e4mc companion library
+        run: |
+          cargo ndk -t arm64-v8a --platform 26 build --profile quick --locked -p cs-e4mc-android
+          NDK="$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK/llvm-strip" --strip-unneeded -o "$RUNNER_TEMP/libcs_e4mc.so" target/aarch64-linux-android/quick/libcs_e4mc.so
+          "$NDK/llvm-nm" -D --defined-only "$RUNNER_TEMP/libcs_e4mc.so" | grep -q Java_com_craftstudio_cslauncher_e4mc_E4mcNative_nativeStart
       - name: Stage the game for native mod API
         run: |
           set -o pipefail
@@ -98,6 +103,7 @@ jobs:
       - name: Collect and check library dependency closure
         env:
           RUSTFLAGS: '-C prefer-dynamic'
+          CS_E4MC_LIB: ${{ runner.temp }}/libcs_e4mc.so
         run: python3 tools/cs_port/package_libraries.py
       - uses: actions/upload-artifact@v4
         with:

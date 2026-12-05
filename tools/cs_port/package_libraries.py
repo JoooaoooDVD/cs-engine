@@ -50,6 +50,10 @@ def main():
         sys.exit("Sunrise Android entry point is absent")
     if not missing:
         sys.exit("All sampled host symbols are now present: re-review readiness before packaging")
+    e4mc = Path(os.environ.get("CS_E4MC_LIB", ""))
+    if not e4mc.is_file():
+        sys.exit("Missing compiled CS e4mc companion library")
+    shutil.copyfile(e4mc, out / "libcs_e4mc.so")
     shutil.copyfile(ROOT / "LICENSE", out / "LICENSE.txt")
     shutil.copyfile(ROOT / "THIRD_PARTY_NOTICES.md", out / "THIRD_PARTY_NOTICES.md")
     (out / "DO_NOT_INSTALL.txt").write_text(
