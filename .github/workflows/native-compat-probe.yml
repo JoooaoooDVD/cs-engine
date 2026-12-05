@@ -8,7 +8,7 @@ jobs:
   locator-heads:
     name: Locator Heads v1.0.0 on CS Android (experimental)
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
@@ -49,3 +49,11 @@ jobs:
         run: |
           python3 tools/android_build.py --abi arm64-v8a --check --public --cs-host \
             --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME_17_X64"
+      - name: Build experimental modded CS Android library
+        working-directory: ${{ runner.temp }}/cs-modded
+        run: |
+          python3 tools/android_build.py --abi arm64-v8a --rust-only --public --cs-host --profile fast \
+            --sdk "$ANDROID_HOME" --java-home "$JAVA_HOME_17_X64"
+          LIB="target/aarch64-linux-android/fast/libcs_engine.so"
+          test -s "$LIB"
+          "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf" -h "$LIB" | grep -E 'Class|Machine'

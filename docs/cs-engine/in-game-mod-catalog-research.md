@@ -155,3 +155,12 @@ mod referenced a missing remote-player UUID lookup. The follow-up adds a
 validated, staged native-dependency bridge and an entity-to-profile UUID helper.
 The bridge is applied only when native sources have already been staged; it
 will not download or enable a mod. Compilation and gameplay must be re-tested.
+
+The retried GitHub probe on the dependency-bridge change passed Android ARM64
+`cargo check` with Locator Heads staged into the CS host. This demonstrates
+source type compatibility for that exact version and commit, not a finished
+library build, an installed mod, or correct rendering/gameplay. The stock
+release still contains no downloaded Locator Heads mod. A subsequent probe also
+builds (but does not publish) a modded ARM64 library; its result must be checked
+in Actions. The in-game browser, native artifact distribution/verification and
+real-device tests remain unimplemented.
