@@ -135,6 +135,23 @@ mod tests {
         let inspected = index.inspect_smod(&project.id, &release.version, &bytes).unwrap();
         assert!(inspected.native.is_some());
         assert!(!sunrise_registry::cs_installable(project, release));
+        let p = index.projects.iter().position(|p| p.id == "j32vhiOj").unwrap();
+        let r = index.projects[p].releases.iter().position(|r| r.version == "0.5.1").unwrap();
+        let mut catalog = Catalog { index: Some(Arc::new(index)), choices: vec![(p, r)], pending: None };
+        let mut ui = horizon_client::options_ui::OptionsUi::default();
+        let dir = std::env::temp_dir().join(format!("cs-catalog-live-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        assert!(catalog.download(0, dir.clone()));
+        let deadline = std::time::Instant::now() + Duration::from_secs(120);
+        while catalog.pending.is_some() && std::time::Instant::now() < deadline {
+            catalog.poll(&mut ui);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(catalog.pending.is_none(), "download timed out");
+        assert!(ui.smod_status.contains("cannot run"), "{}", ui.smod_status);
+        let saved = dir.join("77a7f8cd49384953d4e2a99f82438c5d903d0617bfb8f19bc35d0754fcee8243.smod");
+        assert_eq!(std::fs::read(saved).unwrap(), bytes);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
