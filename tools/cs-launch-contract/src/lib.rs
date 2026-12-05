@@ -67,11 +67,11 @@ impl Launch {
         if !self.session_file.is_empty() && !Path::new(&self.session_file).is_absolute() {
             return Err("session_file must be an absolute path");
         }
-        // These options determine identity, storage or whether startup occurs.
-        // A trailing duplicate must not override the validated launcher fields.
-        const RESERVED: &[&str] = &["--resources", "--game-dir", "--home", "--player-dir", "--session-file", "--session-stdin", "--name", "--server", "--quickPlayMultiplayer", "--launch-api", "--help", "-h"];
-        if self.extra_arguments.iter().any(|arg| RESERVED.iter().any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))) {
-            return Err("extra arguments contain a reserved launch option");
+        // Sunrise parses switches and values contextually. A blacklist can be
+        // bypassed by aliases or by making an allowed option consume the next
+        // token. Until each supported option is validated, reject passthrough.
+        if !self.extra_arguments.is_empty() {
+            return Err("extra arguments are not supported by the experimental bridge");
         }
         let mut args = vec!["--resources".into(), self.resources.clone(), "--game-dir".into(), self.game_home.clone(), "--home".into(), self.home.clone()];
         if !self.session_file.is_empty() {
@@ -80,7 +80,6 @@ impl Launch {
             args.extend(["--name".into(), self.offline_name.clone()]);
         }
         if !self.server.is_empty() { args.extend(["--server".into(), self.server.clone()]); }
-        args.extend(self.extra_arguments.iter().cloned());
         Ok(args)
     }
 }
@@ -128,14 +127,18 @@ mod tests {
     }
     #[test]
     fn maps_paths_and_session_without_shell_interpretation() {
-        let mut l = Launch::parse(r#"{"home":"/engine","game_home":"/my profile","resources":"/prepared data","session_file":"/private/session.json","offline_name":"unused","server":"example.invalid","extra_arguments":["--render-distance","8"]}"#).unwrap();
+        let mut l = Launch::parse(r#"{"home":"/engine","game_home":"/my profile","resources":"/prepared data","session_file":"/private/session.json","offline_name":"unused","server":"example.invalid"}"#).unwrap();
         let args = l.sunrise_arguments().unwrap();
         assert!(args.windows(2).any(|w| w == ["--resources", "/prepared data"]));
         assert!(args.windows(2).any(|w| w == ["--game-dir", "/my profile"]));
         assert!(args.windows(2).any(|w| w == ["--session-file", "/private/session.json"]));
         assert!(!args.iter().any(|s| s == "--name"));
-        l.extra_arguments.push("--game-dir=/other".into());
-        assert!(l.sunrise_arguments().is_err());
+        // No aliases, value/switch tricks, or arbitrary code paths until a
+        // structured allowlist and the actual host bridge exist.
+        for args in [vec!["--gameDir", "/other"], vec!["--fullscreen", "--gameDir", "/other"], vec!["--dedicated"], vec!["--render-distance", "8"]] {
+            l.extra_arguments = args.into_iter().map(str::to_owned).collect();
+            assert!(l.sunrise_arguments().is_err());
+        }
     }
 
     #[test]

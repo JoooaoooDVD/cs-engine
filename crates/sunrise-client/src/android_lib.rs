@@ -72,10 +72,11 @@ pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNat
     _class: jni::objects::JClass,
     home: jni::objects::JString,
 ) -> jni::sys::jboolean {
-    if home.is_null() { return 0; }
-    let Ok(home) = env.get_string(&home) else { return 0; };
-    let home: String = home.into();
-    u8::from(sunrise_client::android::cs_resources_ready(std::path::Path::new(&home)))
+    // A complete resource folder alone does not make this build playable by
+    // the CS host. Never enable Play until the installer, startup and input
+    // bridge are connected and validated. Keep parameters for JNI ABI.
+    let _ = (&mut env, home);
+    0
 }
 
 #[unsafe(no_mangle)]

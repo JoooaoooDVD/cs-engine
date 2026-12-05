@@ -33,7 +33,7 @@ this into the MIT-licensed CS main while presenting the result as MIT-only.
 
 `tools/cs-launch-contract` captures and tests the existing launcher intent's
 JSON shape and defaults without logging sessions. It is not wired into the game;
-it does not validate paths or prepare resources and is not a working bridge.
+it only checks path syntax, does not prepare resources or enforce profile isolation, and is not a working bridge.
 
 The original CS identity crate, CS Friends backend and e4mc relay crate are now
 in this branch and exposed to the Sunrise client. CS Friends screen/backend wiring
@@ -59,9 +59,14 @@ edition banner. The automated texture tests do not substitute for a phone
 visual check.
 
 The experimental `.so` now exports CS `nativeVersion`, a fail-closed
-`nativeReady` that checks `home/resources` using `home/preparer/kit`, and a
+`nativeReady` that always returns false until the CS host bridge is ready, and a
 `nativeInstall` that explicitly reports that the installer is not integrated.
 The separate launch-contract crate constructs and validates a restricted
 Sunrise argument vector, but is still not connected to Android startup. Host
 input, actual install, session transfer and launch remain incomplete; these
 new symbols are not evidence of launcher compatibility.
+
+A resource-only helper checks `home/resources` against `home/preparer/kit`,
+but is deliberately not used as the launcher readiness signal: complete files
+alone do not establish a working host. Extra launch arguments are rejected
+rather than passed through until their Sunrise meanings can be validated.
