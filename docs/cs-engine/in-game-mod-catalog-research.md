@@ -1,7 +1,10 @@
 # In-game mod catalog: compatibility investigation
 
-Status: **foundation only; in-game catalog and native activation are not implemented**. Do not ship a catalog that labels a downloaded
-native bundle as running just because a file was saved.
+Status: **in-game catalog and one recipe-only adapter; native activation is not implemented**.
+The signed catalog saves unsupported native packages as source only. The exact
+`jrftl` 0.1.1 release has a separately checked adapter for its two cooking
+recipes; that does not mean general Sunrise content or native support. See
+`sunrise-native-gap.md`.
 
 Starling's in-game Catalog opens from Mods, uses asynchronous searching, checks
 packages before installation, and distinguishes content mods from native
@@ -176,8 +179,9 @@ GitHub assets, including Clumps against the live signed registry. These checks
 are deliberately not an installer or proof that any code is safe to run: ZIP
 admission needs more work before mounting/extraction (including hidden ZIP
 entries and platform-specific aliases), and a signature is not freshness or a
-sandbox. No `.smod` native execution, in-game download, icon UI, dependency
-resolution or dynamic native-host ABI is provided by this module. CS must
+sandbox. There is an in-game source downloader and a narrow separately tested recipe
+adapter, but no `.smod` native execution, icon UI, dependency resolution or
+dynamic native-host ABI is provided by this module. CS must
 continue to label all `.smod` releases unsupported until the required runtime
 and exact-CS build chain exist.
 

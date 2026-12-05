@@ -222,10 +222,24 @@ mod tests {
         let items = horizon_client::items::Items::catalog(&out, &overlay).unwrap();
         let recipes = horizon_client::crafting::Recipes::load(&out, &items, &overlay).unwrap();
         let input = horizon_client::items::ItemStack::new("minecraft:rotten_flesh", 1);
-        for kind in ["minecraft:smelting", "minecraft:smoking"] {
+        use horizon_client::furnace::FurnaceCooking;
+        let providers = horizon_client::providers::Providers::load(&out);
+        for (kind, machine) in [
+            ("minecraft:smelting", horizon_client::containers::FurnaceKind::Furnace),
+            ("minecraft:smoking", horizon_client::containers::FurnaceKind::Smoker),
+        ] {
             let cooked = recipes.cook(kind, &input).expect("real Sunrise recipe loaded");
             assert_eq!(&*cooked.result.item, "minecraft:leather");
             assert_eq!(cooked.time, 200);
+            let mut furnace = horizon_client::containers::Furnace {
+                kind: machine, items: [Some(input.clone()), None, None], lit_remaining: 300,
+                lit_total: 300, cooking_timer: 0, cooking_total: 200, speed: 1.0,
+                recipes_used: Default::default(),
+            };
+            for _ in 0..200 { furnace.tick(&recipes, &items, &providers); }
+            let made = furnace.items[2].as_ref().expect("furnace produced an item");
+            assert_eq!(&*made.item, "minecraft:leather");
+            assert!(furnace.items[0].is_none());
         }
         std::fs::remove_dir_all(scratch).unwrap();
     }
