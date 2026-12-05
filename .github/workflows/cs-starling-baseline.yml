@@ -52,6 +52,8 @@ jobs:
         with:
           shared-key: cs-sunrise-title-tests
       - run: cargo test -p sunrise-client-render --lib cs_title_edition::tests
+      - name: Test actual Friends screen layout and actions
+        run: cargo test -p cs-friends-ui-probe
   android:
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04

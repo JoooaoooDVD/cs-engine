@@ -433,55 +433,66 @@ impl Client {
 struct Identity {
     token: String,
 }
-/// The player's identity token (created on first use), for the other CS backends.
-pub fn identity_token() -> String {
-    load_or_create_identity().token
+/// The player's identity token (created on first use), for other CS backends.
+/// Failure is explicit: do not register an identity that cannot be saved.
+pub fn identity_token() -> Result<String, String> {
+    Ok(load_or_create_identity_at(&identity_path())?.token)
 }
-fn load_or_create_identity() -> Identity {
-    let path = identity_path();
-    if let Ok(text) = std::fs::read_to_string(&path)
-        && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
-        && let Some(token) = json["token"].as_str()
-        && token.len() >= 24
-    {
-        return Identity {
-            token: token.to_owned(),
-        };
+
+fn read_identity(path: &std::path::Path) -> Result<Identity, String> {
+    let metadata = std::fs::symlink_metadata(path).map_err(|e| format!("identity file: {e}"))?;
+    if !metadata.file_type().is_file() {
+        return Err("identity path is not a regular file".into());
     }
-    let token = fresh_token();
-    let json = serde_json::json!({ "token": token, "created": chrono::Utc::now().to_rfc3339() });
+    let text = std::fs::read_to_string(path).map_err(|e| format!("identity read: {e}"))?;
+    let json: serde_json::Value = serde_json::from_str(&text).map_err(|_| "identity file is invalid")?;
+    let token = json["token"].as_str().filter(|token| token.len() >= 24)
+        .ok_or("identity file has no valid token")?;
+    Ok(Identity { token: token.to_owned() })
+}
+
+fn load_or_create_identity_at(path: &std::path::Path) -> Result<Identity, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => return read_identity(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {},
+        Err(e) => return Err(format!("identity file: {e}")),
+    }
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        std::fs::create_dir_all(parent).map_err(|e| format!("identity directory: {e}"))?;
     }
-    if let Err(e) = std::fs::write(&path, json.to_string()) {
-        log::warn!("CS Friends: identity not saved to {}: {e}", path.display());
+    let token = fresh_token()?;
+    let json = serde_json::json!({ "token": token, "created": chrono::Utc::now().to_rfc3339() });
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
-    Identity { token }
+    let mut file = match options.open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return read_identity(path),
+        Err(e) => return Err(format!("identity creation: {e}")),
+    };
+    use std::io::Write;
+    if let Err(e) = file.write_all(json.to_string().as_bytes()).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(path);
+        return Err(format!("identity save: {e}"));
+    }
+    Ok(Identity { token })
 }
-/// 48 hex characters of a SHA-256 over time, process and addresses: unique
-/// per install, never shown.
-fn fresh_token() -> String {
-    use sha2::{Digest, Sha256};
-    let mut h = Sha256::new();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    h.update(now.to_le_bytes());
-    h.update(std::process::id().to_le_bytes());
-    let stack = 0u8;
-    h.update((std::ptr::addr_of!(stack) as usize).to_le_bytes());
-    let heap = Box::new(0u8);
-    h.update((&*heap as *const u8 as usize).to_le_bytes());
-    h.update(Instant::now().elapsed().as_nanos().to_le_bytes());
-    if let Ok(name) = std::env::var("ANDROID_SERIAL") {
-        h.update(name.as_bytes());
-    }
-    let digest = h.finalize();
+
+/// 192 bits of operating-system cryptographic randomness, encoded as hex.
+fn fresh_token() -> Result<String, String> {
+    let mut bytes = [0u8; 24];
+    getrandom::fill(&mut bytes).map_err(|e| format!("secure random unavailable: {e}"))?;
     let mut out = String::with_capacity(48);
-    for b in digest.iter().take(24) {
-        out.push_str(&format!("{b:02x}"));
+    for b in bytes {
+        use std::fmt::Write;
+        write!(&mut out, "{b:02x}").expect("writing to String cannot fail");
     }
-    out
+    Ok(out)
 }
 
 /// One backend call (also used by CS skin sharing).
@@ -512,7 +523,13 @@ pub fn rpc(name: &str, body: &serde_json::Value) -> Result<serde_json::Value, St
 }
 
 fn worker(name: &str, cmds: &Receiver<Cmd>, out: &Sender<Reply>) {
-    let identity = load_or_create_identity();
+    let identity = match load_or_create_identity_at(&identity_path()) {
+        Ok(identity) => identity,
+        Err(error) => {
+            let _ = out.send(Reply::Error(format!("CS Friends identity unavailable: {error}")));
+            return;
+        }
+    };
     let token = identity.token.as_str();
     let mut me_id = String::new();
     // Register (idempotent: the same token keeps its code; the name follows the account).
@@ -787,7 +804,28 @@ mod tests {
         assert_eq!(s.invites[0].id, 5);
         assert_eq!(s.messages[0].with, "b");
         assert!(!s.messages[0].mine && s.messages[1].mine);
-        assert_ne!(fresh_token(), fresh_token());
-        assert_eq!(fresh_token().len(), 48);
+        assert_ne!(fresh_token().unwrap(), fresh_token().unwrap());
+        assert_eq!(fresh_token().unwrap().len(), 48);
     }
+    #[test]
+    fn preserves_existing_identity_and_refuses_corrupt_file() {
+        let dir = std::env::temp_dir().join(format!("cs-friends-test-{}", fresh_token().unwrap()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("identity.json");
+        let first = load_or_create_identity_at(&file).unwrap();
+        assert_eq!(first.token.len(), 48);
+        assert_eq!(first.token, load_or_create_identity_at(&file).unwrap().token);
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o077, 0);
+        }
+        let old = "legacy-token-of-24-or-more-characters";
+        std::fs::write(&file, serde_json::json!({"token": old}).to_string()).unwrap();
+        assert_eq!(load_or_create_identity_at(&file).unwrap().token, old);
+        std::fs::write(&file, "bad json").unwrap();
+        assert!(load_or_create_identity_at(&file).is_err());
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "bad json");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
 }

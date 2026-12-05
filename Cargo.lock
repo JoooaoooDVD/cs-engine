@@ -988,10 +988,18 @@ name = "cs-friends"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "getrandom 0.3.4",
  "log",
  "serde_json",
- "sha2 0.10.9",
  "ureq",
+]
+
+[[package]]
+name = "cs-friends-ui-probe"
+version = "0.1.0"
+dependencies = [
+ "sunrise-assets",
+ "sunrise-client-lib",
 ]
 
 [[package]]

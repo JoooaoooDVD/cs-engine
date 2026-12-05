@@ -4,6 +4,7 @@ members = [
     "crates/cs-brand",
     "crates/cs-e4mc-android",
     "crates/cs-friends",
+    "tools/cs-friends-ui-probe",
     "crates/horizon-e4mc",
     "crates/starling-catalog",
     "crates/starling-platform",

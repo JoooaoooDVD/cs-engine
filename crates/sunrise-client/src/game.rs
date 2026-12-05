@@ -665,6 +665,9 @@ mod frame_view_retained_draw_tests;
 #[path = "game/entities/frames.rs"]
 mod frames;
 #[cfg(feature = "friends")]
+#[path = "game/network/cs_public.rs"]
+mod cs_public;
+#[cfg(feature = "friends")]
 #[path = "game/network/friends.rs"]
 mod friends;
 #[cfg(not(feature = "friends"))]
@@ -4553,6 +4556,9 @@ struct Game<'a> {
     /// The open world is shared behind an invite code (game/network/friends.rs).
     #[cfg(feature = "friends")]
     friends: Option<friends::Sharing>,
+    /// Opt-in e4mc publishing of this world's LAN port.
+    #[cfg(feature = "friends")]
+    cs_public: Option<cs_public::Sharing>,
     /// The Social Interactions screen and the players whose chat is hidden (game/network/social.rs).
     social: social::Social,
     world_options: Option<lan_screen::WorldOptions>,
@@ -15404,6 +15410,8 @@ impl<'a> Game<'a> {
             game_tests: game_tests::GameTests::default(),
             #[cfg(feature = "friends")]
             friends: None,
+            #[cfg(feature = "friends")]
+            cs_public: None,
             social: Default::default(),
             debug_keys: Default::default(),
             debug_charts: Default::default(),

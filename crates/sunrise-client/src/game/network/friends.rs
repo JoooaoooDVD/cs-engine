@@ -60,6 +60,9 @@ impl Game<'_> {
         if self.friends.is_some() {
             return Ok(());
         }
+        if self.cs_public.is_some() {
+            return Err("stop e4mc public sharing first".into());
+        }
         // Single player on its server thread shares that server, as Open to
         // LAN publishes it; another server can't be shared.
         if self.title.is_some() || (self.remote.is_some() && self.integrated.is_none()) {
@@ -132,6 +135,7 @@ impl Game<'_> {
 
     /// The LAN server is closing: the code goes with it.
     pub(super) fn friends_lan_closed(&mut self) {
+        self.cs_public_lan_closed();
         if let Some(mut sharing) = self.friends.take() {
             sharing.host.stop();
         }
@@ -139,6 +143,7 @@ impl Game<'_> {
 
     /// New codes and sessions, once a tick and while the pause menu is drawn.
     pub(super) fn tick_friends(&mut self) {
+        self.cs_public_tick();
         let Some(sharing) = self.friends.as_mut() else {
             return;
         };
@@ -238,6 +243,13 @@ impl Game<'_> {
             }
             Action::Copy => self.friends_copy(),
             Action::Stop => self.friends_stop(),
+            Action::PublicStart => {
+                if let Err(error) = self.cs_public_start() {
+                    self.system_message(Text::literal(format!("Couldn't publish the world: {error}")));
+                }
+            }
+            Action::PublicCopy => self.cs_public_copy(),
+            Action::PublicStop => self.cs_public_stop(),
             // The system browser, as the folder buttons open their folders.
             Action::Help => {
                 if let Some(url) = &view.help {
@@ -267,9 +279,15 @@ impl Game<'_> {
             }
             None => Vec::new(),
         };
+        let public = self.cs_public.as_ref().map(|sharing| sharing.publish.state());
         let Some(s) = &self.friends else {
             return FriendsView {
                 shown: self.remote.is_none() || self.integrated.is_some(),
+                public_active: self.cs_public.is_some(),
+                public_address: public.as_ref().and_then(|s| s.domain.clone()),
+                public_problem: public.and_then(|s| s.problem),
+                public_copied: self.cs_public_copied(),
+                guests,
                 ..FriendsView::default()
             };
         };
@@ -305,6 +323,7 @@ impl Game<'_> {
             copied: s
                 .copied
                 .is_some_and(|t| t.elapsed() < Duration::from_secs(2)),
+            ..FriendsView::default()
         }
     }
 

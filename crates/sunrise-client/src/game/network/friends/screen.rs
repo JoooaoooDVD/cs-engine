@@ -39,6 +39,11 @@ pub struct FriendsView {
     pub notice: Option<String>,
     /// The code was just copied.
     pub copied: bool,
+    /// Public e4mc sharing is separate from Sunrise's invite-code sharing.
+    pub public_active: bool,
+    pub public_address: Option<String>,
+    pub public_problem: Option<String>,
+    pub public_copied: bool,
 }
 
 /// A button's action.
@@ -47,6 +52,9 @@ pub enum Action {
     Share,
     Copy,
     Stop,
+    PublicStart,
+    PublicCopy,
+    PublicStop,
     /// Open the troubleshooting page.
     Help,
     Done,
@@ -89,7 +97,29 @@ fn layout(
         }
     };
     let mut buttons = Vec::new();
-    if view.sharing {
+    if view.public_active {
+        add(&mut lines, "Public address (e4mc)", grey(), &mut y);
+        let address = view.public_address.as_deref().unwrap_or("Connecting to the relay…");
+        add(&mut lines, address, WHITE, &mut y);
+        y += 4.0;
+        add(&mut lines, "Anyone with this address can join your world.", WHITE, &mut y);
+        if let Some(problem) = &view.public_problem {
+            for line in wrap(problem, width, atlas).into_iter().take(2) {
+                lines.push((line, WHITE, y));
+                y += 10.0;
+            }
+        }
+        y += 6.0;
+        buttons.push(Button {
+            x: cx - 154.0, y, w: 150.0,
+            label: if view.public_copied { "Copied" } else { "Copy Address" }.into(),
+            action: Action::PublicCopy, active: view.public_address.is_some(),
+        });
+        buttons.push(Button {
+            x: cx + 4.0, y, w: 150.0, label: "Stop Public".into(),
+            action: Action::PublicStop, active: true,
+        });
+    } else if view.sharing {
         lines.push((
             tr("sunrise.multiplayer.invite_code", "Invite Code"),
             grey(),
@@ -153,24 +183,18 @@ fn layout(
             add(&mut lines, &hint, grey(), &mut y);
         }
     } else {
-        add(
-            &mut lines,
-            &tr(
-                "sunrise.friends.share_intro",
-                "Share this world behind an invite code: it opens to LAN, and friends on the internet join with the code. No server of ours is involved.",
-            ),
-            WHITE,
-            &mut y,
-        );
-        y += 4.0;
-        add(&mut lines, &hint(), grey(), &mut y);
+        add(&mut lines, "Invite-code sharing opens this world to LAN.", WHITE, &mut y);
         buttons.push(Button {
-            x: cx - 100.0,
-            y: y + 8.0,
-            w: 200.0,
+            x: cx - 100.0, y: y + 4.0, w: 200.0,
             label: tr("sunrise.friends.start_sharing", "Start Sharing"),
-            action: Action::Share,
-            active: view.shown,
+            action: Action::Share, active: view.shown,
+        });
+        y += 32.0;
+        add(&mut lines, "Or publish with e4mc: anyone with the address can join.", WHITE, &mut y);
+        buttons.push(Button {
+            x: cx - 100.0, y: y + 4.0, w: 200.0,
+            label: "Start Public (e4mc)".into(),
+            action: Action::PublicStart, active: view.shown,
         });
     }
     // HeaderAndFooterLayout's footer: Done, beside Troubleshooting when
@@ -332,6 +356,26 @@ mod tests {
                 click(&atlas, size, (b.x + 1.0, b.y + 1.0), &with_code),
                 Some(action)
             );
+        }
+    }
+
+    #[test]
+    fn public_controls_require_an_address_and_fit_above_footer() {
+        let atlas = atlas();
+        let size = (427.0, 240.0);
+        let idle = FriendsView { shown: true, ..FriendsView::default() };
+        let (_, buttons) = layout(&atlas, size, &idle);
+        let start = buttons.iter().find(|b| b.action == Action::PublicStart).unwrap();
+        assert!(start.active && start.y + 20.0 <= size.1 - 27.0);
+        let active = FriendsView { shown: true, public_active: true, ..FriendsView::default() };
+        let (_, buttons) = layout(&atlas, size, &active);
+        assert!(!buttons.iter().find(|b| b.action == Action::PublicCopy).unwrap().active);
+        let ready = FriendsView { public_address: Some("example.e4mc.link".into()), ..active };
+        let (_, buttons) = layout(&atlas, size, &ready);
+        for action in [Action::PublicCopy, Action::PublicStop, Action::Done] {
+            let button = buttons.iter().find(|b| b.action == action).unwrap();
+            assert!(button.active);
+            assert_eq!(click(&atlas, size, (button.x + 1.0, button.y + 1.0), &ready), Some(action));
         }
     }
 

@@ -36,10 +36,16 @@ JSON shape and defaults without logging sessions. It is not wired into the game;
 it does not validate paths or prepare resources and is not a working bridge.
 
 The original CS identity crate, CS Friends backend and e4mc relay crate are now
-in this branch and exposed to the Sunrise client. This is code integration only:
-no CS Friends screen, world-sharing flow or CS Launcher bridge is connected yet.
-The existing friends token generator uses process/time based entropy and needs a
-security review before the CS Friends backend is made user-accessible.
+in this branch and exposed to the Sunrise client. CS Friends screen/backend wiring
+and the CS Launcher bridge are not yet connected. Newly created Friends identity
+tokens use OS randomness, preserve existing identities, and fail rather than
+silently replace an unreadable identity. This is not a security audit.
+
+The existing in-game Friends screen now offers an explicitly opt-in e4mc public
+address, warns that anyone with the address may join, lets the player copy or
+stop it, and ties relay teardown to LAN/world closure. Invite-code and public
+sharing are mutually exclusive. Guest policy, CS Friends list/chat/invites and
+launcher notifications still need integration and live-device testing.
 
 The CI now builds a `.so` set, not an APK. Because Sunrise's native SDK uses
 multiple dynamically linked Rust libraries, it also collects the dependency
