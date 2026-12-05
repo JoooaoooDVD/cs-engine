@@ -502,6 +502,11 @@ impl Loading {
                         self.menu.options.smod_status = "Downloading and checking source package...".into();
                     }
                 }
+                Event::OpenSmodDownloads => {
+                    let dir = Game::options_path().with_file_name("sunrise-downloads");
+                    let _ = std::fs::create_dir_all(&dir);
+                    packs::open_folder(&dir);
+                }
                 Event::OpenModFolder => {
                     let dir = Game::options_path().with_file_name(horizon_client::mod_list::DIR);
                     let _ = std::fs::create_dir_all(&dir);

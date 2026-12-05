@@ -1437,6 +1437,7 @@ enum Act {
     NativeKey(usize, usize),
     NativeButton(usize, usize),
     OpenModFolder,
+    OpenSmodDownloads,
     RefreshSmodCatalog,
     DownloadSmod(usize),
     /// Credits & Attribution's Credits button (WinScreen without the poem).
@@ -1500,6 +1501,7 @@ pub enum Event {
     /// Data Packs' Open Pack Folder: create the folder if needed and open it.
     OpenDataPackFolder(std::path::PathBuf),
     OpenModFolder,
+    OpenSmodDownloads,
     RefreshSmodCatalog,
     DownloadSmod(usize),
     /// The Shader Packs page opened: list `shaderpacks/` into `shader_packs`.
@@ -3013,6 +3015,7 @@ impl OptionsUi {
                 out[list_start..].iter_mut().for_each(|w| w.list = true);
                 let folder = match page {
                     Page::Mods => Some(("horizon.mods.open_folder", Act::OpenModFolder)),
+                    Page::ModCatalog => Some(("Open Downloads", Act::OpenSmodDownloads)),
                     Page::ShaderPacks => Some(("pack.openFolder", Act::OpenShaderPackFolder)),
                     _ => None,
                 };
@@ -3619,6 +3622,7 @@ impl OptionsUi {
                         }
                         Act::NativeButton(i, b) => events.push(Event::NativeButton(i, b)),
                         Act::OpenModFolder => events.push(Event::OpenModFolder),
+                        Act::OpenSmodDownloads => events.push(Event::OpenSmodDownloads),
                         Act::RefreshSmodCatalog => events.push(Event::RefreshSmodCatalog),
                         Act::DownloadSmod(i) => events.push(Event::DownloadSmod(i)),
                         Act::PickShaderPack(i) => {

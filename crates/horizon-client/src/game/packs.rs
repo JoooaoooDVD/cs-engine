@@ -40,6 +40,7 @@ pub fn open_folder(dir: &Path) {
         let folder = match dir.file_name().and_then(|s| s.to_str()) {
             Some("resourcepacks") => Some("packs"),
             Some("horizon-mods") => Some("mods"),
+            Some("sunrise-downloads") => Some("sunrise-downloads"),
             Some("shaderpacks") => Some("shaders"),
             _ => None,
         };

@@ -104,12 +104,15 @@ impl Catalog {
             JobResult::Index(Ok(index)) => {
                 self.choices.clear(); ui.smod_catalog.clear();
                 for (p, project) in index.projects.iter().enumerate() {
-                    if let Some(release) = project.releases.first() {
-                        self.choices.push((p, 0));
+                    // The registry lists versions separately. Do not silently select an
+                    // old first release or claim any version works with CS.
+                    for (r, release) in project.releases.iter().enumerate().rev() {
+                        if self.choices.len() >= 5000 { break; }
+                        self.choices.push((p, r));
                         ui.smod_catalog.push(SmodCatalogItem { title: project.name.clone(), version: release.version.clone(), summary: project.summary.clone() });
                     }
                 }
-                ui.smod_status = format!("{} signed projects; source downloads only", self.choices.len());
+                ui.smod_status = format!("{} signed releases; source downloads only", self.choices.len());
                 self.index = Some(Arc::new(index));
             }
             JobResult::Index(Err(e)) | JobResult::Saved(Err(e)) => ui.smod_status = format!("Error: {e}"),
@@ -120,6 +123,20 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn live_signed_clumps_download() {
+        if std::env::var_os("CS_CATALOG_LIVE_TEST").is_none() { return; }
+        let bytes = fetch(sunrise_registry::INDEX_URL, sunrise_registry::MAX_INDEX_BYTES, true).unwrap();
+        let index = sunrise_registry::parse_signed(&bytes).unwrap();
+        let project = index.projects.iter().find(|p| p.id == "j32vhiOj").expect("Clumps project");
+        let release = project.releases.iter().find(|r| r.version == "0.5.1").expect("Clumps 0.5.1");
+        assert_eq!(release.file.sha256, "77a7f8cd49384953d4e2a99f82438c5d903d0617bfb8f19bc35d0754fcee8243");
+        let bytes = fetch(&release.file.url, release.file.size as usize, false).unwrap();
+        let inspected = index.inspect_smod(&project.id, &release.version, &bytes).unwrap();
+        assert!(inspected.native.is_some());
+        assert!(!sunrise_registry::cs_installable(project, release));
+    }
+
     #[test]
     fn url_restrictions() {
         for value in ["http://github.com/a", "https://localhost/", "https://github.com.evil.test/", "https://user@github.com/", "https://github.com:444/"] {

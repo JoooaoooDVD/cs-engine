@@ -68,6 +68,7 @@ fn resolve(home: &Path, id: &str) -> io::Result<Document> {
         };
         let (folder, label) = match parts.next() {
             Some("mods") => ("horizon-mods", "Mods"),
+            Some("sunrise-downloads") => ("sunrise-downloads", "Sunrise Source Downloads"),
             Some("packs") => ("resourcepacks", "Resource Packs"),
             Some("shaders") => ("shaderpacks", "Shader Packs"),
             _ => return Err(invalid()),
@@ -163,7 +164,7 @@ fn row(home: &Path, id: &str) -> io::Result<Value> {
 }
 pub fn children(home: &Path, id: &str) -> io::Result<Vec<Value>> {
     if id == ROOT {
-        return ["mods", "packs", "shaders", "reports"]
+        return ["mods", "packs", "shaders", "sunrise-downloads", "reports"]
             .iter()
             .map(|folder| row(home, &folder_id(profile(home), folder)))
             .collect();
@@ -346,8 +347,9 @@ mod tests {
         ));
         fs::create_dir_all(&home).unwrap();
         let roots = children(&home, ROOT).unwrap();
-        assert_eq!(roots.len(), 4);
+        assert_eq!(roots.len(), 5);
         assert_eq!(roots[0]["document_id"], "p0/mods");
+        assert_eq!(roots[3]["document_id"], "p0/sunrise-downloads");
         for id in [
             "../tokens",
             "p0/mods/../account.json",
