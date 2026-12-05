@@ -131,5 +131,7 @@ for dirpath, dirs, files in os.walk(stage):
         print('cs_native_apply: staged', rel)
 print(f'cs_native_apply: {changed} file(s) changed by the mixins')
 PY
+# Android compiles the shared game module in its own crate as well.
+python3 tools/cs_native_bridge.py .
 rm -rf "$STAGE"
 cp "$(dirname "$MODS")/cs-native-mods.json" cs-native-mods.json

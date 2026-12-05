@@ -43,6 +43,7 @@ jobs:
             --mods "$RUNNER_TEMP/native-mods" --out "$RUNNER_TEMP/cs-modded" \
             > "$RUNNER_TEMP/mixin-result.json"
           cat "$RUNNER_TEMP/mixin-result.json"
+          python3 "$GITHUB_WORKSPACE/tools/cs_native_bridge.py" "$RUNNER_TEMP/cs-modded"
       - name: Check modded CS Android source
         working-directory: ${{ runner.temp }}/cs-modded
         run: |

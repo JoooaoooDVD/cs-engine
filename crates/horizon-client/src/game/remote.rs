@@ -8560,6 +8560,12 @@ impl Game<'_> {
         }
         r.level_player_name(id as i32, uuid)
     }
+    /// A remote player entity's profile UUID, if the server registered one.
+    /// A missing remote, invalid entity ID, or non-player has no UUID.
+    pub(super) fn remote_player_uuid(&self, id: u32) -> Option<u128> {
+        let id = i32::try_from(id).ok()?;
+        self.remote.as_ref()?.level_players.get(&id).copied()
+    }
     /// Status for `horizon-ctl status`.
     /// The other players' entities in the level and their names (their
     /// profiles', which outlive the player list's entries).

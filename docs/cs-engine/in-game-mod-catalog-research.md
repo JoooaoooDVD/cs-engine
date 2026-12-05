@@ -145,3 +145,13 @@ The mixin tool's upstream repository previously returned 404. The build script
 now attempts an independently hosted GitHub mirror **at the same exact pinned
 commit** only after upstream installation fails; if both fail, the build fails.
 The mirror does not fix the separately unavailable old mod registry.
+
+### GitHub probe results and follow-up
+
+The first GitHub experiment successfully staged Locator Heads, but Android
+`cargo check` failed: the shared game source was compiled under the Android
+crate without the mod's generated crate dependency, and that version of the
+mod referenced a missing remote-player UUID lookup. The follow-up adds a
+validated, staged native-dependency bridge and an entity-to-profile UUID helper.
+The bridge is applied only when native sources have already been staged; it
+will not download or enable a mod. Compilation and gameplay must be re-tested.
