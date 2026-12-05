@@ -2395,6 +2395,8 @@ struct Game<'a> {
     native_net: native_net::NativeNet,
     /// Meshed sections waiting for an upload budget (Horizon settings).
     pending_uploads: Vec<((i32, i32, i32), horizon_client::mesher::SectionMesh)>,
+    /// Player column at which the pending upload queue was last sorted.
+    pending_uploads_sorted_centre: Option<(i32, i32)>,
     /// This frame's view frustum, for culling entities and block entities.
     view_frustum: Option<horizon_client::gfx::Frustum>,
     entity_culler: Option<horizon_client::entity_culling::Culler>,
@@ -13729,7 +13731,12 @@ impl Game<'_> {
         #[cfg(target_os = "android")]
         let _native_frame = crate::device_runtime::frame(
             device_preferences.performance_hints,
-            device_preferences.display_hz,
+            crate::device_runtime::requested_refresh(
+                device_preferences.display_hz,
+                self.framerate_limit(),
+                self.settings.vsync,
+                self.player.is_some(),
+            ),
             self.focused,
         );
         self.glint_frame = self.capture_glint_frame();
@@ -14909,16 +14916,21 @@ impl Game<'_> {
                 let mut spent: Vec<_> = pending
                     .extract_if(.., |(k, _)| fresh.contains(k) || !loaded(k))
                     .collect();
+                let mut added = false;
                 for upload in uploads {
                     if loaded(&upload.0) {
                         pending.push(upload);
+                        added = true;
                     } else {
                         spent.push(upload);
                     }
                 }
-                let centre = self.streaming.center;
-                let far = |k: &(i32, i32, i32)| (k.0 - centre.0).pow(2) + (k.2 - centre.1).pow(2);
-                pending.sort_unstable_by_key(|(k, _)| std::cmp::Reverse(far(k)));
+                horizon_client::gfx::upload_budget::order_pending(
+                    pending,
+                    self.streaming.center,
+                    &mut self.pending_uploads_sorted_centre,
+                    added,
+                );
                 let mut budget = horizon_client::gfx::upload_budget::UploadBudget::with_wait(
                     g.chunk_updates as usize,
                     u64::from(g.upload_budget_kib) * 1024,
@@ -17132,6 +17144,7 @@ impl<'a> Game<'a> {
             entity_culler: None,
             pack_shadow_casters: (false, false),
             pending_uploads: Vec::new(),
+            pending_uploads_sorted_centre: None,
             frame_graph: Default::default(),
             extras: Default::default(),
             mods: Default::default(),

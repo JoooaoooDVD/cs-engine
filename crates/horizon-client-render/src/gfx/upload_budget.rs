@@ -2,6 +2,32 @@
 //! simulation rate or mesh quality. One oversized section may always advance.
 use std::time::Duration;
 
+/// Keep the nearest sections at the end for `pop`. Removing entries and
+/// popping uploads preserve this ordering, so a stationary backlog only needs
+/// re-sorting when fresh meshes arrive or the player enters a new column.
+/// Returns whether a sort was needed (also useful for regression tests).
+pub fn order_pending<T>(
+    pending: &mut [((i32, i32, i32), T)],
+    centre: (i32, i32),
+    sorted_centre: &mut Option<(i32, i32)>,
+    added: bool,
+) -> bool {
+    if pending.is_empty() {
+        *sorted_centre = None;
+        return false;
+    }
+    if !added && *sorted_centre == Some(centre) {
+        return false;
+    }
+    pending.sort_unstable_by_key(|(key, _)| {
+        let dx = i64::from(key.0) - i64::from(centre.0);
+        let dz = i64::from(key.2) - i64::from(centre.1);
+        std::cmp::Reverse(i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz))
+    });
+    *sorted_centre = Some(centre);
+    true
+}
+
 pub struct UploadBudget {
     count_limit: usize,
     byte_limit: u64,
@@ -48,6 +74,72 @@ impl UploadBudget {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pending_order_updates_only_when_needed() {
+        let mut centre = None;
+        let mut pending = vec![((2, 0, 0), ()), ((0, 0, 0), ()), ((5, 0, 0), ())];
+        assert!(order_pending(&mut pending, (0, 0), &mut centre, true));
+        assert_eq!(pending.pop().unwrap().0, (0, 0, 0));
+        assert!(!order_pending(&mut pending, (0, 0), &mut centre, false));
+        // A filtered stale item doesn't disturb the order.
+        pending.retain(|(key, _)| key.0 != 5);
+        assert!(!order_pending(&mut pending, (0, 0), &mut centre, false));
+        pending.push(((1, 0, 0), ()));
+        assert!(order_pending(&mut pending, (0, 0), &mut centre, true));
+        assert_eq!(pending.last().unwrap().0, (1, 0, 0));
+        assert!(order_pending(&mut pending, (2, 0), &mut centre, false));
+        assert_eq!(pending.last().unwrap().0, (2, 0, 0));
+        pending.clear();
+        assert!(!order_pending(&mut pending, (2, 0), &mut centre, false));
+        assert_eq!(centre, None);
+        // Extreme coordinates must not overflow while ranking.
+        pending.extend([((i32::MIN, 0, i32::MIN), ()), ((i32::MAX, 0, i32::MAX), ())]);
+        assert!(order_pending(
+            &mut pending,
+            (i32::MAX, i32::MAX),
+            &mut centre,
+            true
+        ));
+        assert_eq!(pending.last().unwrap().0, (i32::MAX, 0, i32::MAX));
+    }
+    #[test]
+    fn incremental_order_matches_full_resort_across_queue_changes() {
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            seed
+        };
+        let mut sorted_centre = None;
+        let mut pending = Vec::new();
+        let mut centre = (0, 0);
+        for step in 0..2000 {
+            if step % 11 == 0 {
+                centre = ((next() % 40) as i32 - 20, (next() % 40) as i32 - 20);
+            }
+            // Unloads or replacement filtering remove a subsequence.
+            if step % 7 == 0 {
+                pending.retain(|(key, _): &((i32, i32, i32), ())| key.0 % 5 != 0);
+            }
+            let added = step % 3 == 0;
+            if added {
+                let key = ((next() % 100) as i32 - 50, 0, (next() % 100) as i32 - 50);
+                pending.push((key, ()));
+            }
+            order_pending(&mut pending, centre, &mut sorted_centre, added);
+            let distance = |key: (i32, i32, i32)| {
+                (i64::from(key.0) - i64::from(centre.0)).pow(2)
+                    + (i64::from(key.2) - i64::from(centre.1)).pow(2)
+            };
+            if let Some((nearest, _)) = pending.last() {
+                let expected = pending.iter().map(|(key, _)| distance(*key)).min().unwrap();
+                assert_eq!(distance(*nearest), expected, "step {step}");
+            }
+            if step % 4 == 0 {
+                pending.pop();
+            }
+        }
+    }
+
     #[test]
     fn mobile_stops_a_backlog_without_starving_large_sections() {
         let mut budget = UploadBudget::new(0, 0, true);

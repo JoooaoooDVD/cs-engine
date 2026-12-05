@@ -15,6 +15,8 @@ pub mod manifest;
 pub mod modpack;
 #[cfg(feature = "runtime")]
 mod runtime;
+#[cfg(feature = "sunrise-registry")]
+pub mod sunrise_registry;
 #[cfg(feature = "runtime")]
 pub mod testing;
 

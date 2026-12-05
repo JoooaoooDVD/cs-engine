@@ -1,0 +1,5 @@
+untrusted comment: signature from minisign secret key
+RUQ/teyCh4Yxy3P8A7Ydo4NhfpfvPFCv3H5dzkOh1R5DqiXp6YSAY6Wo9go3C1l8zoTzorIEbw5IDliSzF/AOGyaThcSa8+txQY=
+trusted comment: fixture
+OOjlxbwCYKZprtNEBN3bNtIdfQERMgVnG5i4YobGWB9lERgxsSwjyfPgZGZVLPLXjyl0eriyB8jCFVm/VUYJBg==
+{"schema":2,"projects":[{"id":"aB012345","kind":"native-mod","name":"Test Native","releases":[{"version":"1.0.0","sunrise":"nightly-example","fits":["nightly-example"],"file":{"url":"https://example.invalid/test.smod","size":12,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}]}]}

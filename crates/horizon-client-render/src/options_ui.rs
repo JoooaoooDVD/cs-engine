@@ -1415,6 +1415,7 @@ enum Act {
     Push(Page),
     Done,
     Cycle(Opt),
+    GraphicsQuick(crate::graphics_ui::H),
     Extra(crate::extras::Item),
     Key(&'static str),
     ResetKey(&'static str),
@@ -1709,6 +1710,28 @@ enum Row {
     Note(String),
     Buttons(Widget, Option<Widget>),
 }
+
+/// Android shortcuts use the same live settings as Advanced Graphics.
+fn video_quick_controls(s: &Settings, android: bool) -> Vec<Row> {
+    use crate::graphics_ui::{H, Item};
+    if !android {
+        return Vec::new();
+    }
+    let control = |h| {
+        button(
+            0.0,
+            0.0,
+            150.0,
+            Item::Horizon(h).label(s),
+            Act::GraphicsQuick(h),
+        )
+    };
+    vec![Row::Buttons(
+        control(H::BatteryMode),
+        Some(control(H::Overlay)),
+    )]
+}
+
 fn pairs(opts: &[Opt]) -> Vec<Row> {
     opts.chunks(2)
         .map(|c| Row::Pair(c[0], c.get(1).copied()))
@@ -2087,6 +2110,7 @@ impl OptionsUi {
                         Act::Push(Page::GraphicsAdvanced),
                     )),
                 )];
+                rows.extend(video_quick_controls(s, cfg!(target_os = "android")));
                 rows.push(Row::Header("options.video.display.header"));
                 if cfg!(target_os = "android") {
                     // The CS host owns surface/backend and fullscreen selection.
@@ -3065,6 +3089,20 @@ impl OptionsUi {
         if list && !transparent_video {
             ui::list_background(batch, atlas, top, bottom, in_world);
         }
+        if cfg!(target_os = "android") && self.page() == Page::Video {
+            // A restrained inset header keeps the native widgets and layout,
+            // while improving contrast against the live world or panorama.
+            batch.fill(atlas, 0.0, 0.0, w, top - 2.0, rgba(14, 14, 14, 80));
+            let line = (w - 24.0).min(310.0);
+            batch.fill(
+                atlas,
+                (w - line) / 2.0,
+                top - 2.0,
+                line,
+                1.0,
+                rgba(194, 177, 122, 150),
+            );
+        }
         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
         let mut tooltip = None;
         for wd in &widgets {
@@ -3481,6 +3519,10 @@ impl OptionsUi {
                         Act::Done => events.extend(self.back(s)),
                         Act::Cycle(opt) => {
                             events.extend(self.cycle_option(s, opt, right, framebuffer));
+                        }
+                        Act::GraphicsQuick(item) => {
+                            crate::graphics_ui::Item::Horizon(item).cycle(s, right, framebuffer);
+                            events.push(Event::Changed);
                         }
                         Act::Extra(item) => {
                             if let Some(name) = item.key_name() {
@@ -5679,6 +5721,39 @@ mod tests {
         settings.horizon.preset = crate::graphics::Preset::Quality;
         mark_android_setup_changed(Opt::RenderDistance, &mut settings, false);
         assert_eq!(settings.horizon.preset, crate::graphics::Preset::Quality);
+    }
+
+    #[test]
+    fn video_quick_controls_use_the_real_battery_and_overlay_settings() {
+        use crate::graphics_ui::{H, Item};
+        let mut settings = Settings::default();
+        assert!(video_quick_controls(&settings, false).is_empty());
+        let rows = video_quick_controls(&settings, true);
+        assert!(matches!(
+            &rows[0],
+            Row::Buttons(
+                Widget {
+                    kind: WKind::Button {
+                        act: Act::GraphicsQuick(H::BatteryMode),
+                        ..
+                    },
+                    ..
+                },
+                Some(Widget {
+                    kind: WKind::Button {
+                        act: Act::GraphicsQuick(H::Overlay),
+                        ..
+                    },
+                    ..
+                })
+            )
+        ));
+        let before = settings.horizon.battery;
+        Item::Horizon(H::BatteryMode).cycle(&mut settings, false, [320, 240]);
+        assert_ne!(settings.horizon.battery, before);
+        let before = settings.horizon.overlay;
+        Item::Horizon(H::Overlay).cycle(&mut settings, false, [320, 240]);
+        assert_ne!(settings.horizon.overlay, before);
     }
 
     #[test]

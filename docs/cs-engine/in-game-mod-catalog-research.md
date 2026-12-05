@@ -1,0 +1,114 @@
+# In-game mod catalog: compatibility investigation
+
+Status: **foundation only; in-game catalog and native activation are not implemented**. Do not ship a catalog that labels a downloaded
+native bundle as running just because a file was saved.
+
+Starling's in-game Catalog opens from Mods, uses asynchronous searching, checks
+packages before installation, and distinguishes content mods from native
+mods. Its native mods use an architecture- and exact-build-specific build or
+library service; Java Fabric/Forge code is not executed. See:
+
+- https://github.com/starling-client/starling/pull/308
+- https://github.com/starling-client/starling/blob/starling/docs/starling-catalog.md
+- https://playhorizon.dev/docs/mods
+
+CS Engine is not the same build as Starling. `cs-host` embeds an engine in CS
+Launcher Plus and skips the Rust launcher's catalog UI. It currently compiles
+native mixins into the engine at release time; there is no compatible Starling
+per-mod library loader or build service. The current release manifest has an
+empty `built` list. An arbitrary Starling/Sunrise native library must not be
+loaded into this engine, even if its CPU architecture matches.
+
+This tree already contains an Android launcher catalog backend
+(`crates/horizon-client/src/android/catalog.rs`) and the desktop browser
+(`launcher/src/browser/`), but they are not an in-game catalog. The launcher
+backend's handling of native mods and its profile path must not be assumed
+correct for cs-host. The Horizon index URL in this tree currently returns
+HTTP 404. Sunrise publishes a signed schema-2 index; this tree's
+`horizon_mods::index::SCHEMA` is 1 and its file-host/manifest checks target
+Horizon. Changing only the URL would bypass the required compatibility and
+trust work.
+
+A complete integration needs: a verified source and pinned signing key; schema
+and revocation checks; compatible game/API/architecture filtering; bounded,
+asynchronous icon downloads with safe decoding and caching; size/hash and
+package/manifest validation before atomic install; dependency/conflict handling;
+the current profile's actual game directory; refresh/restart behavior; and
+clear errors/offline retry. Native packages must be disabled unless the exact
+CS build supports them. Icon, search, install, removal and restart need device
+tests. Modrinth provides resource packs and metadata, but an arbitrary Java
+mod JAR cannot be treated as an executable native CS Engine mod.
+
+## Sunrise v2 groundwork
+
+`horizon_mods::sunrise_registry` (optional `sunrise-registry` feature) parses
+metadata only after verifying the four-line minisign signature over the exact
+JSON bytes with the pinned registry public key. Responses are limited to 16 MiB;
+the network caller must enforce the same limit while streaming, not only after
+buffering. A signature proves origin and integrity, not freshness, absence of
+malicious code, or compatibility. No download, icons, UI, installation, native
+library loading, dependency resolution, expiry or rollback protection is
+implemented by this module. `cs_installable` intentionally returns false for all
+entries. `fits` refers to Sunrise build identifiers, not CS Engine builds.
+
+The pinned key is published at
+https://github.com/sunrise-org/sunrise-mods/blob/main/registry/index-key.pub.
+The test fixture uses an unrelated disposable test key. CI checks verification,
+tampering and compatibility fail-closed behavior. To additionally check a
+fresh snapshot locally, set `CS_SUNRISE_SIGNED_SNAPSHOT` to a downloaded signed
+index when running the `sunrise_registry::tests` test filter. Never make live
+network access a requirement for the deterministic test suite.
+
+## Native integration still needed
+
+CS's native hook API and release-time source mixin application are separate
+from Starling's newer per-mod host ABI and its alternate whole-engine build and
+swap pipeline. `.smod` native packages contain source and a lockfile, not a
+ready-to-load CS mod. A working solution needs an owned CS-specific build
+service or independently verified, reproducible build artifacts for the exact
+CS commit and Android ABI; controlled source compilation, an authenticated
+artifact manifest, signing, robust recovery after a failed update and a
+host/launcher agreed library-loading contract. The public Starling build list
+was inspected and contained no matching CS commit. Source compilation executes
+third-party code, so it requires isolated infrastructure and explicit user
+consent; existing third-party service endpoints must not be assumed to accept
+CS builds or safely run arbitrary mod code. Evaluate licensing before importing
+Starling code. No Starling source was copied for this foundation.
+
+## Real package and mixin probe
+
+Tested with the CS source based on upstream commit
+`9568c681dc2fa6c3ce56f361bf2c76a1828564ea` plus the local UI/registry patch.
+These are package and source-transformation checks, **not** gameplay tests.
+
+- Downloaded real GitHub release assets for Auto Login/LetMeIn and Locator
+  Heads. The release digests matched the downloaded bytes. Run
+  `python3 tools/probe_starling_mods.py` to re-download pinned versions into a
+  temporary folder and exercise the actual CS readers. This executes no mod
+  code and deletes the downloaded files afterward.
+- The legacy `.hnmod` Auto Login 1.1.1 and Locator Heads 1.0.0 both pass
+  `horizon_mods::index::native::Bundle::read`, but their manifest targets
+  Horizon revision `ac874422ed8f892505ff73d67ae486ecfee7a516`. Being readable
+  does not mean they can be applied, built, loaded or played.
+- Auto Login 1.1.8 native `.hmod` is rejected by CS's `.hmod` reader (its
+  modern manifest has fields such as `homepage` not in this older schema).
+  Both tested Sunrise `.smod` files lack `horizon-mod.toml` and are rejected.
+  These newer source packages are not legacy `.hnmod` bundles either.
+- The exact CS mixin-tool pin, `4342a0bfbe71d4d14185528d64e496d6022f16a1`,
+  was available from the public `arismoko/horizon-mixins` GitHub mirror; the
+  original pinned host returned 404. After applying the **same experimental
+  revision re-pin step used by CS's build script**, Locator Heads 1.0.0 was
+  rejected by `horizon-mixins apply` with `E_HOOK_UNKNOWN` for
+  `gui_layer_pre` (`layer_pre` injection). Thus it cannot be built by that
+  CS source/tool combination without a real port. Re-pinning alone does not
+  establish compatibility.
+- Auto Login 1.1.1's analogous full-workspace apply did not finish under the
+  1.9 GiB sandbox memory limit; it was stopped. Its compile and runtime
+  compatibility are **unknown**, not a pass or a failure. Neither mod was built
+  into an ARM64 CS library or tested on an Android device.
+
+The released CS build manifest had no built native mods at the time inspected.
+A dynamic `.so` from a different engine build must not be loaded just because
+its package or architecture matches. Before enabling browser downloads as
+runnable mods, demonstrate at least one exact-CS-build ARM64 native build,
+launcher loading/recovery, gameplay behavior and a verified artifact chain.

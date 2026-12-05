@@ -69,6 +69,10 @@ impl Runtime {
         }
     }
 }
+/// Resolve the system-default vote using the in-game FPS and VSync settings.
+pub fn requested_refresh(configured: u16, limit: i32, vsync: bool, in_world: bool) -> u16 {
+    math::requested_refresh(configured, limit, vsync, in_world)
+}
 pub struct Frame {
     start: Instant,
     enabled: bool,

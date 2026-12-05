@@ -60,13 +60,13 @@ impl Launcher {
             ),
             Kind::DisplayHz => (
                 "Display refresh rate",
-                "An Android display preference, not a game FPS cap. Unsupported rates may be ignored.",
+                "An Android refresh request, not an FPS cap. Auto requests 120 Hz when gameplay is uncapped with VSync off. The system may ignore it.",
                 crate::device_preferences::DISPLAY_RATES
                     .into_iter()
                     .map(|hz| {
                         (
                             if hz == 0 {
-                                "System default".into()
+                                "Auto".into()
                             } else {
                                 format!("{hz} Hz")
                             },

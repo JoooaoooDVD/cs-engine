@@ -20,7 +20,7 @@ impl Settings {
     }
 
     /// Upgrade the old touch-file preferences only when the client has not
-    /// saved the corresponding choice. Explicit Off/System default wins.
+    /// saved the corresponding choice. An explicit saved preference wins.
     pub fn migrate_missing(&mut self, client: &Value, touch: &Value) {
         if client.get("display_hz").is_none() {
             self.display_hz = touch["display_hz"]
@@ -39,7 +39,7 @@ impl Settings {
 
     pub fn display_label(self) -> String {
         if self.display_hz == 0 {
-            "System default".into()
+            "Auto (high refresh when uncapped)".into()
         } else {
             format!("{} Hz (request)", self.display_hz)
         }
@@ -63,7 +63,10 @@ mod tests {
         let mut settings: Settings = serde_json::from_value(saved.clone()).unwrap();
         settings.migrate_missing(&saved, &old);
         assert_eq!(settings.display_hz, 0);
-        assert_eq!(settings.display_label(), "System default");
+        assert_eq!(
+            settings.display_label(),
+            "Auto (high refresh when uncapped)"
+        );
         assert!(!settings.performance_hints && !settings.gpu_profile);
     }
 

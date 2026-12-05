@@ -382,36 +382,8 @@ fn graphics_rows(level: Level, settings: &Settings, android: bool) -> Vec<Row> {
     if !android {
         rows.retain(|row| !matches!(row, Row::Setting(s) if matches!(s.item, Item::Vanilla(_))));
     } else if level == Level::Simple {
-        // A short first page: one-tap profiles above the most useful controls.
-        // The existing Advanced screen keeps every other option available.
-        rows = vec![
-            v(
-                Opt::RenderDistance,
-                Cost::High,
-                "How far detailed terrain is visible.",
-            ),
-            h(
-                H::ResolutionScale,
-                Cost::High,
-                "Lower for more FPS; image may look softer.",
-            ),
-            v(
-                Opt::MaxFps,
-                Cost::None,
-                "Limit FPS to reduce heat and battery use.",
-            ),
-            v(
-                Opt::Vsync,
-                Cost::None,
-                "Prevents tearing; may add input delay.",
-            ),
-            h(H::Overlay, Cost::None, "Show FPS, frame times and 1% low."),
-            h(
-                H::BatteryMode,
-                Cost::None,
-                "Limits FPS and workers to save battery.",
-            ),
-        ];
+        // Auto Setup is a dedicated picker; detailed controls stay in Advanced.
+        rows.clear();
     }
     if !settings.horizon.taa {
         rows.retain(|row| !matches!(row, Row::Setting(s) if s.item == Item::Horizon(H::Upscaling)));
@@ -940,6 +912,10 @@ impl PhoneProfile {
     }
     fn apply(self, settings: &mut Settings) {
         crate::graphics::apply_preset_for_platform(self.preset(), settings, true);
+        // Keep the low-memory profiles lightweight even when switching from a
+        // previous high-quality custom setup. These options apply immediately.
+        settings.smooth_lighting = matches!(self, Self::Gb8 | Self::HighEnd);
+        settings.improved_transparency = false;
         // Make profile-controlled rendering deterministic even after an older
         // custom setup. Keep FPS cap, VSync, battery mode and overlay as chosen.
         let graphics = &mut settings.horizon;
@@ -950,32 +926,18 @@ impl PhoneProfile {
         graphics.upscaling = Upscaling::Native;
         graphics.workers = 0;
     }
+}
 
-    /// A starting point based on OS-reported usable RAM, not GPU capability.
-    /// Hardware reservation means a 4/6/8 GB device reports slightly less.
-    fn from_meminfo(text: &str) -> Option<Self> {
-        let mut fields = text
-            .lines()
-            .find(|line| line.starts_with("MemTotal:"))?
-            .split_whitespace();
-        if fields.next()? != "MemTotal:" {
-            return None;
-        }
-        let kib: u64 = fields.next()?.parse().ok()?;
-        if fields.next()? != "kB" || kib == 0 {
-            return None;
-        }
-        const GIB_KIB: u64 = 1024 * 1024;
-        Some(if kib < 5 * GIB_KIB {
-            Self::Gb4
-        } else if kib < 7 * GIB_KIB {
-            Self::Gb6
-        } else if kib < 10 * GIB_KIB {
-            Self::Gb8
-        } else {
-            Self::HighEnd
-        })
-    }
+/// Four large, separate targets fit the normal 320x240 GUI minimum.
+fn phone_profile_buttons(w: f32, _h: f32) -> [(f32, f32, f32); 4] {
+    let width = ((w - 30.0) / 2.0).min(150.0).max(0.0);
+    let left = (w - (2.0 * width + 6.0)) / 2.0;
+    [
+        (left, 69.0, width),
+        (left + width + 6.0, 69.0, width),
+        (left, 97.0, width),
+        (left + width + 6.0, 97.0, width),
+    ]
 }
 
 #[derive(Clone, Copy)]
@@ -984,7 +946,6 @@ enum Target {
     Button(Action),
     Tab(GraphicsTab),
     PhoneProfile(PhoneProfile),
-    DetectPhone,
 }
 struct Widget {
     x: f32,
@@ -1012,16 +973,6 @@ impl GraphicsUi {
         self.scroll = ui::Scroll::default();
         self.dragging = None;
         self.setup_status = None;
-    }
-    fn apply_auto_setup(&mut self, settings: &mut Settings, meminfo: Option<&str>) -> Vec<Action> {
-        if let Some(profile) = meminfo.and_then(PhoneProfile::from_meminfo) {
-            profile.apply(settings);
-            self.setup_status = Some(format!("Auto: {} profile applied", profile.label()));
-            vec![Action::ButtonClick, Action::Changed]
-        } else {
-            self.setup_status = Some("RAM unavailable: choose a profile".into());
-            vec![Action::ButtonClick]
-        }
     }
     /// The scrollbar's column: right of the descriptions.
     fn scrollbar_x(w: f32) -> f32 {
@@ -1058,7 +1009,7 @@ impl GraphicsUi {
     }
     fn screen_bounds(level: Level, h: f32) -> (f32, f32) {
         let (top, bottom) = Self::bounds(h);
-        if cfg!(target_os = "android") && matches!(level, Level::Simple | Level::Advanced) {
+        if cfg!(target_os = "android") && level == Level::Advanced {
             (top + 24.0, bottom)
         } else {
             (top, bottom)
@@ -1111,20 +1062,14 @@ impl GraphicsUi {
             }
         }
         if cfg!(target_os = "android") && level == Level::Simple {
-            let width = ((w - 16.0) / 5.0).min(85.0);
-            let left = (w - 5.0 * width) / 2.0;
-            widgets.push(Widget {
-                x: left,
-                y: STYLE.band + 1.0,
-                w: width - 2.0,
-                target: Target::DetectPhone,
-                list: false,
-            });
-            for (index, profile) in PhoneProfile::ALL.into_iter().enumerate() {
+            for (profile, (x, y, width)) in PhoneProfile::ALL
+                .into_iter()
+                .zip(phone_profile_buttons(w, h))
+            {
                 widgets.push(Widget {
-                    x: left + (index + 1) as f32 * width,
-                    y: STYLE.band + 1.0,
-                    w: width - 2.0,
+                    x,
+                    y,
+                    w: width,
                     target: Target::PhoneProfile(profile),
                     list: false,
                 });
@@ -1180,6 +1125,40 @@ impl GraphicsUi {
         let (widgets, headers, content) = self.layout(level, s, w, h);
         let (top, bottom) = Self::screen_bounds(level, h);
         STYLE.background(batch, atlas, top, bottom, in_world);
+        if cfg!(target_os = "android") && level == Level::Simple {
+            // Quiet inset panel: readable over the world without obscuring it.
+            let panel_width = (w - 20.0).min(328.0);
+            batch.fill(
+                atlas,
+                (w - panel_width) / 2.0,
+                43.0,
+                panel_width,
+                105.0,
+                crate::hud::rgba(0, 0, 0, 76),
+            );
+            ui::centered_text(
+                batch,
+                atlas,
+                &Text::literal(lang::get("Choose your phone's RAM")),
+                0.0,
+                50.0,
+                w,
+                u32::MAX,
+            );
+            let status = self
+                .setup_status
+                .as_deref()
+                .unwrap_or("Settings apply when selected");
+            ui::centered_text(
+                batch,
+                atlas,
+                &Text::literal(lang::get(status)),
+                0.0,
+                128.0,
+                w,
+                crate::hud::rgba(210, 210, 210, 255),
+            );
+        }
         let shown = |y: f32, height: f32| y >= top && y + height <= bottom;
         let x = STYLE.row_x(w);
         for (y, name) in headers {
@@ -1248,16 +1227,6 @@ impl GraphicsUi {
                         description(item, s, text),
                     );
                 }
-                Target::DetectPhone => {
-                    STYLE.button(
-                        batch,
-                        atlas,
-                        (wd.x, wd.y, wd.w),
-                        &Text::literal(lang::get("Auto")),
-                        hover,
-                        true,
-                    );
-                }
                 Target::PhoneProfile(profile) => {
                     let selected = s.horizon.preset == profile.preset();
                     STYLE.button(
@@ -1302,26 +1271,23 @@ impl GraphicsUi {
             }
         }
         STYLE.frame(batch, atlas, top, bottom, in_world);
-        ui::scrollbar(
-            batch,
-            atlas,
-            Self::scrollbar_x(w),
-            top,
-            bottom,
-            content,
-            self.scroll.amount,
-        );
+        if !(cfg!(target_os = "android") && level == Level::Simple) {
+            ui::scrollbar(
+                batch,
+                atlas,
+                Self::scrollbar_x(w),
+                top,
+                bottom,
+                content,
+                self.scroll.amount,
+            );
+        }
         let title = match level {
-            Level::Simple if cfg!(target_os = "android") => "Auto Setup: Auto or choose device",
+            Level::Simple if cfg!(target_os = "android") => "Auto Setup",
             Level::Advanced if cfg!(target_os = "android") => "Advanced Graphics",
             Level::Simple => "Graphics",
             Level::Advanced => "Graphics: Advanced",
             Level::Hdr => "Graphics: HDR",
-        };
-        let title = if cfg!(target_os = "android") && level == Level::Simple {
-            self.setup_status.as_deref().unwrap_or(title)
-        } else {
-            title
         };
         STYLE.title(batch, atlas, &Text::literal(lang::get(title)));
         if let Some(lines) = tooltip {
@@ -1376,10 +1342,6 @@ impl GraphicsUi {
             }
             return match wd.target {
                 Target::Button(action) => vec![Action::ButtonClick, action],
-                Target::DetectPhone => {
-                    let meminfo = std::fs::read_to_string("/proc/meminfo").ok();
-                    self.apply_auto_setup(s, meminfo.as_deref())
-                }
                 Target::PhoneProfile(profile) => {
                     profile.apply(s);
                     self.setup_status = Some(format!("{} profile applied", profile.label()));
@@ -1442,65 +1404,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn android_quick_screen_includes_performance_controls() {
+    fn setup_is_a_dedicated_picker_and_buttons_fit_small_screens() {
         let settings = Settings::default();
-        let rows = graphics_rows(Level::Simple, &settings, true);
-        for item in [H::ResolutionScale, H::BatteryMode, H::Overlay] {
-            assert!(
-                rows.iter()
-                    .any(|row| matches!(row, Row::Setting(s) if s.item == Item::Horizon(item)))
-            );
+        assert!(graphics_rows(Level::Simple, &settings, true).is_empty());
+        for w in [320.0, 427.0, 640.0] {
+            let buttons = phone_profile_buttons(w, 240.0);
+            for (x, y, width) in buttons {
+                assert!(x >= 0.0 && x + width <= w && width >= 100.0);
+                assert!(y >= 33.0 && y + 20.0 < 148.0);
+            }
+            assert!(buttons[0].0 + buttons[0].2 < buttons[1].0);
+            assert!(buttons[0].1 + 20.0 < buttons[2].1);
         }
-        let desktop = graphics_rows(Level::Simple, &settings, false);
-        assert!(
-            !desktop.iter().any(
-                |row| matches!(row, Row::Setting(s) if s.item == Item::Horizon(H::BatteryMode))
-            )
-        );
-    }
-
-    #[test]
-    fn auto_setup_recognizes_usable_ram_and_rejects_bad_data() {
-        let info = |kib| format!("MemTotal:       {kib} kB\nMemFree: 999 kB\n");
-        assert_eq!(
-            PhoneProfile::from_meminfo(&info(3_800_000)),
-            Some(PhoneProfile::Gb4)
-        );
-        assert_eq!(
-            PhoneProfile::from_meminfo(&info(5_800_000)),
-            Some(PhoneProfile::Gb6)
-        );
-        assert_eq!(
-            PhoneProfile::from_meminfo(&info(7_800_000)),
-            Some(PhoneProfile::Gb8)
-        );
-        assert_eq!(
-            PhoneProfile::from_meminfo(&info(11_800_000)),
-            Some(PhoneProfile::HighEnd)
-        );
-        for invalid in ["", "MemTotal: 0 kB", "MemTotal: bogus kB", "MemTotal: 9 MB"] {
-            assert_eq!(PhoneProfile::from_meminfo(invalid), None);
-        }
-    }
-
-    #[test]
-    fn automatic_setup_applies_once_and_fails_without_changing_settings() {
-        let mut ui = GraphicsUi::default();
-        let mut settings = Settings::default();
-        settings.render_distance = 20;
-        assert_eq!(
-            ui.apply_auto_setup(&mut settings, None),
-            vec![Action::ButtonClick]
-        );
-        assert_eq!(settings.render_distance, 20);
-        assert!(ui.setup_status.as_deref().unwrap().contains("choose"));
-        assert_eq!(
-            ui.apply_auto_setup(&mut settings, Some("MemTotal: 5800000 kB")),
-            vec![Action::ButtonClick, Action::Changed]
-        );
-        assert_eq!(settings.render_distance, 8);
-        assert_eq!(settings.horizon.resolution_scale, 80);
-        assert!(ui.setup_status.as_deref().unwrap().contains("6 GB"));
+        assert!(!graphics_rows(Level::Simple, &settings, false).is_empty());
     }
 
     #[test]
@@ -1518,7 +1434,14 @@ mod tests {
             (PhoneProfile::Gb8, 12, 90),
             (PhoneProfile::HighEnd, 16, 100),
         ] {
+            s.smooth_lighting = !matches!(profile, PhoneProfile::Gb8 | PhoneProfile::HighEnd);
+            s.improved_transparency = true;
             profile.apply(&mut s);
+            assert_eq!(
+                s.smooth_lighting,
+                matches!(profile, PhoneProfile::Gb8 | PhoneProfile::HighEnd)
+            );
+            assert!(!s.improved_transparency);
             assert_eq!(s.horizon.preset, profile.preset());
             assert_eq!(s.render_distance, distance);
             assert_eq!(s.horizon.resolution_scale, scale);
