@@ -27,6 +27,7 @@ pub(super) struct StartupMenu {
     pub(super) last_frame: Option<Instant>,
     title: Option<Title>,
     options: OptionsUi,
+    smod_catalog: smod_catalog::Catalog,
     options_open: bool,
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(horizon_client::win_screen::WinScreen, Instant)>,
@@ -133,6 +134,7 @@ impl StartupMenu {
         game.clipboard = std::mem::take(&mut self.clipboard);
         game.text_selection = std::mem::take(&mut self.selection);
         game.perf = std::mem::take(&mut self.perf);
+        game.smod_catalog = std::mem::take(&mut self.smod_catalog);
         // Preserve an existing resource-error screen opened by start_game.
         if self.options_open {
             let resource_error = game.ui.options.resource_error.take();
@@ -487,6 +489,19 @@ impl Loading {
                     let _ = std::fs::create_dir_all(&dir);
                     packs::open_folder(&dir);
                 }
+                Event::RefreshSmodCatalog => {
+                    if self.menu.smod_catalog.refresh() {
+                        self.menu.options.smod_busy = true;
+                        self.menu.options.smod_status = "Loading signed Sunrise catalog...".into();
+                    }
+                }
+                Event::DownloadSmod(i) => {
+                    let dir = Game::options_path().with_file_name("sunrise-downloads");
+                    if self.menu.smod_catalog.download(i, dir) {
+                        self.menu.options.smod_busy = true;
+                        self.menu.options.smod_status = "Downloading and checking source package...".into();
+                    }
+                }
                 Event::OpenModFolder => {
                     let dir = Game::options_path().with_file_name(horizon_client::mod_list::DIR);
                     let _ = std::fs::create_dir_all(&dir);
@@ -543,6 +558,13 @@ impl Loading {
             drag,
             right,
         );
+        #[cfg(target_os = "android")]
+        if !drag && !right && self.menu.options.page() == Page::ModCatalog
+            && self.menu.options.settings_search_active()
+        {
+            let initial = self.menu.options.android_edit_value(&gui.atlas);
+            crate::platform::show(&initial);
+        }
         self.menu_option_events(events);
     }
 
@@ -1188,6 +1210,7 @@ impl Loading {
                 self.menu.win = None;
             }
         } else if self.menu.options_open {
+            self.menu.smod_catalog.poll(&mut self.menu.options);
             self.menu
                 .options
                 .draw(&self.settings, batch, &gui.atlas, self.menu.cursor);
