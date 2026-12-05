@@ -12,16 +12,17 @@ STAGE="$(cd .. && pwd)/cs-engine-stage"
 if ! grep -qv '^\s*#' cs-native-mods.txt 2>/dev/null || ! grep -qE '^[a-z0-9_]+' cs-native-mods.txt; then
   echo "cs_native_apply: no native mods listed"; exit 0
 fi
-BIN="$HOME/.cargo/bin/horizon-mixins"
-if [ ! -x "$BIN" ] || [ "$(cat "$HOME/.cargo/.horizon-mixins-rev" 2>/dev/null)" != "$MIXINS_REV" ]; then
-  cargo install --locked --git "$MIXINS_GIT" --rev "$MIXINS_REV" horizon-mixins-cli
-  echo "$MIXINS_REV" > "$HOME/.cargo/.horizon-mixins-rev"
-fi
 python3 tools/cs_native_mods.py "$MODS"
 if [ -z "$(find "$MODS" -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null)" ]; then
   echo "cs_native_apply: no native mod bundles to compile in (all skipped)"
   cp "$(dirname "$MODS")/cs-native-mods.json" cs-native-mods.json
   exit 0
+fi
+# Do not fetch the mixin compiler when the registry produced no bundles.
+BIN="$HOME/.cargo/bin/horizon-mixins"
+if [ ! -x "$BIN" ] || [ "$(cat "$HOME/.cargo/.horizon-mixins-rev" 2>/dev/null)" != "$MIXINS_REV" ]; then
+  cargo install --locked --git "$MIXINS_GIT" --rev "$MIXINS_REV" horizon-mixins-cli
+  echo "$MIXINS_REV" > "$HOME/.cargo/.horizon-mixins-rev"
 fi
 # The tool snapshots the whole tree and refuses symlinks; the repo keeps one convenience link.
 find . -path ./.git -prune -o -type l -print | while read -r l; do rm -f "$l"; done
