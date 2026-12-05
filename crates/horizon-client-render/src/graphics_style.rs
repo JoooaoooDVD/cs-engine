@@ -93,17 +93,25 @@ impl Style {
     ) {
         let (w, h) = (batch.width, batch.height);
         if cfg!(target_os = "android") {
-            // Dark, high-contrast panels inspired by performance-oriented video menus.
-            batch.fill(atlas, 0.0, 0.0, w, h, rgba(12, 18, 27, 245));
+            // In a world the scene stays visible; outside a world keep the
+            // panorama readable instead of drawing an opaque replacement.
             batch.fill(
                 atlas,
                 0.0,
-                top,
+                0.0,
                 w,
-                (bottom - top).max(0.0),
-                rgba(21, 30, 42, 255),
+                h,
+                rgba(8, 15, 24, if in_world { 85 } else { 145 }),
             );
-            batch.fill(atlas, 0.0, 0.0, w, 2.0, rgba(64, 205, 255, 255));
+            batch.fill(atlas, 0.0, 0.0, w, top.min(33.0), rgba(10, 20, 30, 100));
+            batch.fill(
+                atlas,
+                0.0,
+                bottom,
+                w,
+                (h - bottom).max(0.0),
+                rgba(10, 20, 30, 100),
+            );
         } else {
             ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
             ui::list_background(batch, atlas, top, bottom, in_world);
@@ -140,18 +148,19 @@ impl Style {
         hover: bool,
         active: bool,
     ) {
-        // Keep the vanilla widget registration/controller targets, then paint
-        // the Android skin over the sprite without changing hit testing.
-        ui::button(batch, atlas, x, y, w, 20.0, label, active, hover);
         if cfg!(target_os = "android") {
+            // Register the same hit targets without first painting an opaque sprite.
+            crate::widgets::record(&label.plain(), [x, y, w, 20.0], active);
+            crate::widgets::widget_cursor(hover, active);
             let color = if !active {
-                rgba(38, 44, 52, 255)
+                rgba(30, 36, 42, 170)
             } else if hover {
-                rgba(48, 79, 101, 255)
+                rgba(30, 94, 112, 220)
             } else {
-                rgba(35, 49, 64, 255)
+                rgba(14, 28, 40, 190)
             };
             batch.fill(atlas, x, y, w, 20.0, color);
+            batch.fill(atlas, x, y + 19.0, w, 1.0, rgba(120, 205, 220, 160));
             ui::centered_text(
                 batch,
                 atlas,
@@ -165,6 +174,8 @@ impl Style {
                     rgba(150, 160, 170, 255)
                 },
             );
+        } else {
+            ui::button(batch, atlas, x, y, w, 20.0, label, active, hover);
         }
     }
     pub fn slider(
@@ -178,20 +189,16 @@ impl Style {
         active: bool,
         dragging: bool,
     ) {
-        ui::slider(
-            batch,
-            atlas,
-            x,
-            y,
-            w,
-            label,
-            value,
-            hover && active,
-            active,
-            dragging && active,
-        );
         if cfg!(target_os = "android") {
-            batch.fill(atlas, x, y, w, 20.0, rgba(35, 49, 64, 255));
+            let kind = crate::widgets::Kind::Slider {
+                value,
+                track: [x + 4.0, w - 8.0],
+            };
+            crate::widgets::record_as(&label.plain(), [x, y, w, 20.0], active, kind);
+            if active {
+                crate::widgets::target_as([x, y, w, 20.0], kind);
+            }
+            batch.fill(atlas, x, y, w, 20.0, rgba(14, 28, 40, 190));
             batch.fill(
                 atlas,
                 x,
@@ -199,7 +206,7 @@ impl Style {
                 w * value.clamp(0.0, 1.0),
                 2.0,
                 if active {
-                    rgba(64, 205, 255, 255)
+                    rgba(90, 220, 235, 255)
                 } else {
                     rgba(90, 100, 110, 255)
                 },
@@ -216,6 +223,19 @@ impl Style {
                 } else {
                     rgba(150, 160, 170, 255)
                 },
+            );
+        } else {
+            ui::slider(
+                batch,
+                atlas,
+                x,
+                y,
+                w,
+                label,
+                value,
+                hover && active,
+                active,
+                dragging && active,
             );
         }
     }

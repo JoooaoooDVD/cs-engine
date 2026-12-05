@@ -1,39 +1,36 @@
-# CS Engine Android video settings
+# CS Engine v2 Android video settings
 
-The Android video screen uses a dark performance-oriented layout. The first page
-contains common controls; Advanced groups the complete controls into Render,
-Quality, Display and Performance tabs. Desktop retains the upstream style.
-Settings are opt-in; existing saved settings are not replaced on upgrade.
+In a world the Video Settings screen is translucent and the world remains
+visible without menu blur. The first page is intentionally short. Tap one of
+**4 GB**, **6 GB**, **8 GB**, or **High-end** under Auto Setup to apply a
+starting profile immediately. This is a manual choice, not RAM detection;
+GPU speed and thermals vary, so adjust the result for your device.
 
-## Profiles
+| Choice | Render distance | World resolution |
+|---|---:|---:|
+| 4 GB | 4 chunks | 70% |
+| 6 GB | 8 chunks | 80% |
+| 8 GB | 12 chunks | 90% |
+| High-end | 16 chunks | 100% |
 
-The preset button cycles through High FPS (8 chunks, 80% world scale), Low-end
-(4 chunks, 70%), Balanced (12 chunks, 90%), Quality (16 chunks, 100%), Ultra
-(24 chunks, 100%) and Custom. These values are starting points, not automatic
-hardware detection or performance guarantees. Profiles also adjust simulation
-distance, clouds, particles and other quality settings. Changing a profile
-controlled option makes the selection Custom. Battery mode, FPS cap and overlay
-are left to the player.
+These also apply existing quality and simulation settings from their respective
+engine presets. Existing settings are not changed until a profile is selected.
+FPS cap, battery mode and overlay are kept as the player set them. Tweaking a
+profile-controlled option marks it Custom; select a profile again to reapply.
+Advanced contains the categorized chunk, quality, display and performance
+controls, including chunk upload budget and worker threads.
 
-World resolution scale multiplies the separate CS Launcher render scale: for
-example, a launcher scale of 75% and world scale of 80% render the world at
-roughly 60% of display width and height. Lower scales can improve GPU load but
-reduce image sharpness. The HUD uses the launcher's framebuffer resolution.
+World resolution multiplies the launcher render scale: a launcher scale of 75%
+and world scale of 80% give roughly 60% of display width and height. Lower
+scales may reduce GPU load but soften the image. Profiles are starting points,
+not promises of FPS or device compatibility.
 
-## Chunk loading and performance overlay
+The performance overlay can show FPS, frame/CPU/GPU times, a 1% low from up to
+160 recent frames and an optional graph. Battery mode caps FPS and reduces
+workers. Android's Auto upload budget remains adaptive. The title keeps the
+player's Minecraft logo and shows Rust Edition, CS Engine v2 and Craft Studio;
+the engine is unofficial and is not affiliated with Mojang or Microsoft.
 
-Zero (Auto) on the Android chunk-update and upload-budget sliders leaves the
-existing adaptive mobile scheduler in control; it still applies time and byte
-limits. Lower explicit values may smooth uploads but can delay terrain loading.
-Battery mode also limits FPS and reduces worker threads. Overlay modes show FPS,
-frame/CPU/GPU times, and a 1% low calculated from up to the 160 latest frames;
-the graph mode additionally draws recent frame times. GPU timing may be missing
-on some devices. Short sample windows are not a substitute for a benchmark.
-
-## Testing on a phone
-
-Use the same device, world/route, launcher scale, render distance and FPS cap
-when comparing builds. Record average FPS, 1% low, frame-time spikes, load time,
-battery and temperature after both a cold start and sustained play. Check touch,
-landscape/portrait, settings persistence, Android lifecycle, multiplayer and
-resource packs. Performance, heat and visual quality vary across devices.
+For a meaningful comparison, use the same phone, world/route, launcher scale,
+FPS cap and play duration. Check touch, scaling, persistence, lifecycle,
+multiplayer, and thermal behavior on actual devices before release.

@@ -14408,6 +14408,14 @@ impl Game<'_> {
     /// `Screen.extractBlurredBackground` over the panorama or the world and
     /// HUD, when `menuBackgroundBlurriness` is at least 1.
     fn menu_blur(&self) -> Option<f32> {
+        // Android video settings deliberately show the live, unblurred world.
+        if cfg!(target_os = "android") && self.player.is_some() && self.screen == Screen::Options
+            && matches!(self.ui.options.page(), horizon_client::options_ui::Page::Graphics
+                | horizon_client::options_ui::Page::GraphicsAdvanced
+                | horizon_client::options_ui::Page::GraphicsHdr)
+        {
+            return None;
+        }
         let loading = self.loading_reason() == Some(horizon_client::level_loading::Reason::Other)
             || self.remote_loading();
         let blurred = loading

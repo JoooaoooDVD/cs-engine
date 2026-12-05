@@ -382,35 +382,36 @@ fn graphics_rows(level: Level, settings: &Settings, android: bool) -> Vec<Row> {
     if !android {
         rows.retain(|row| !matches!(row, Row::Setting(s) if matches!(s.item, Item::Vanilla(_))));
     } else if level == Level::Simple {
-        // Frequently used phone controls on the first page, without losing the
-        // full set in the categorized Advanced screen.
-        rows.extend([
+        // A short first page: one-tap profiles above the most useful controls.
+        // The existing Advanced screen keeps every other option available.
+        rows = vec![
+            v(
+                Opt::RenderDistance,
+                Cost::High,
+                "How far detailed terrain is visible.",
+            ),
             h(
                 H::ResolutionScale,
                 Cost::High,
-                "World resolution; combines with launcher scale.",
+                "Lower for more FPS; image may look softer.",
             ),
-            h(
-                H::ChunkUpdates,
-                Cost::Low,
-                "Mesh uploads per frame. Zero uses Android auto.",
+            v(
+                Opt::MaxFps,
+                Cost::None,
+                "Limit FPS to reduce heat and battery use.",
             ),
-            h(
-                H::UploadBudget,
-                Cost::Low,
-                "Upload limit. Zero uses Android auto.",
+            v(
+                Opt::Vsync,
+                Cost::None,
+                "Prevents tearing; may add input delay.",
             ),
+            h(H::Overlay, Cost::None, "Show FPS, frame times and 1% low."),
             h(
                 H::BatteryMode,
                 Cost::None,
-                "Caps FPS and reduces workers to save power.",
+                "Limits FPS and workers to save battery.",
             ),
-            h(
-                H::Overlay,
-                Cost::None,
-                "Show FPS, frame times, 1% low and a graph.",
-            ),
-        ]);
+        ];
     }
     if !settings.horizon.taa {
         rows.retain(|row| !matches!(row, Row::Setting(s) if s.item == Item::Horizon(H::Upscaling)));
@@ -911,11 +912,43 @@ fn tab_rows(rows: Vec<Row>, tab: GraphicsTab) -> Vec<Row> {
         .collect()
 }
 
+/// Manual starting points, not RAM detection or a performance guarantee.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PhoneProfile {
+    Gb4,
+    Gb6,
+    Gb8,
+    HighEnd,
+}
+impl PhoneProfile {
+    const ALL: [Self; 4] = [Self::Gb4, Self::Gb6, Self::Gb8, Self::HighEnd];
+    fn label(self) -> &'static str {
+        match self {
+            Self::Gb4 => "4 GB",
+            Self::Gb6 => "6 GB",
+            Self::Gb8 => "8 GB",
+            Self::HighEnd => "High-end",
+        }
+    }
+    fn preset(self) -> Preset {
+        match self {
+            Self::Gb4 => Preset::MaxFps,
+            Self::Gb6 => Preset::Performance,
+            Self::Gb8 => Preset::Balanced,
+            Self::HighEnd => Preset::Quality,
+        }
+    }
+    fn apply(self, settings: &mut Settings) {
+        crate::graphics::apply_preset_for_platform(self.preset(), settings, true);
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Target {
     Item(Item),
     Button(Action),
     Tab(GraphicsTab),
+    PhoneProfile(PhoneProfile),
 }
 struct Widget {
     x: f32,
@@ -932,6 +965,8 @@ pub struct GraphicsUi {
     scroll: ui::Scroll,
     dragging: Option<Item>,
     tab: GraphicsTab,
+    /// Subtle moving accent; it never changes hit targets or settings.
+    opened: Option<std::time::Instant>,
     /// The key binding the options screen is waiting on (`Action::BindKey`).
     pub binding: Option<&'static str>,
 }
@@ -940,6 +975,7 @@ impl GraphicsUi {
     pub fn reset(&mut self) {
         self.scroll = ui::Scroll::default();
         self.dragging = None;
+        self.opened = Some(std::time::Instant::now());
     }
     /// The scrollbar's column: right of the descriptions.
     fn scrollbar_x(w: f32) -> f32 {
@@ -976,7 +1012,7 @@ impl GraphicsUi {
     }
     fn screen_bounds(level: Level, h: f32) -> (f32, f32) {
         let (top, bottom) = Self::bounds(h);
-        if cfg!(target_os = "android") && level == Level::Advanced {
+        if cfg!(target_os = "android") && matches!(level, Level::Simple | Level::Advanced) {
             (top + 24.0, bottom)
         } else {
             (top, bottom)
@@ -1024,6 +1060,19 @@ impl GraphicsUi {
                     y: STYLE.band + 1.0,
                     w: tab_width - 2.0,
                     target: Target::Tab(tab),
+                    list: false,
+                });
+            }
+        }
+        if cfg!(target_os = "android") && level == Level::Simple {
+            let width = ((w - 16.0) / 4.0).min(100.0);
+            let left = (w - 4.0 * width) / 2.0;
+            for (index, profile) in PhoneProfile::ALL.into_iter().enumerate() {
+                widgets.push(Widget {
+                    x: left + index as f32 * width,
+                    y: STYLE.band + 1.0,
+                    w: width - 2.0,
+                    target: Target::PhoneProfile(profile),
                     list: false,
                 });
             }
@@ -1146,6 +1195,27 @@ impl GraphicsUi {
                         description(item, s, text),
                     );
                 }
+                Target::PhoneProfile(profile) => {
+                    let selected = s.horizon.preset == profile.preset();
+                    STYLE.button(
+                        batch,
+                        atlas,
+                        (wd.x, wd.y, wd.w),
+                        &Text::literal(lang::get(profile.label())),
+                        hover || selected,
+                        true,
+                    );
+                    if selected {
+                        batch.fill(
+                            atlas,
+                            wd.x,
+                            wd.y + 18.0,
+                            wd.w,
+                            2.0,
+                            crate::hud::rgba(90, 220, 255, 255),
+                        );
+                    }
+                }
                 Target::Tab(tab) => {
                     let label = if tab == self.tab {
                         format!("[{}]", tab.label())
@@ -1199,13 +1269,30 @@ impl GraphicsUi {
             self.scroll.amount,
         );
         let title = match level {
-            Level::Simple if cfg!(target_os = "android") => "CS ENGINE | VIDEO SETTINGS",
+            Level::Simple if cfg!(target_os = "android") => "VIDEO SETTINGS  |  AUTO SETUP",
             Level::Advanced if cfg!(target_os = "android") => "CS ENGINE | ADVANCED",
             Level::Simple => "Graphics",
             Level::Advanced => "Graphics: Advanced",
             Level::Hdr => "Graphics: HDR",
         };
         STYLE.title(batch, atlas, &Text::literal(lang::get(title)));
+        if cfg!(target_os = "android") {
+            let elapsed = self
+                .opened
+                .get_or_insert_with(std::time::Instant::now)
+                .elapsed()
+                .as_secs_f32();
+            let pulse = (elapsed * 1.6).sin() * 0.5 + 0.5;
+            let line = 36.0 + 20.0 * pulse;
+            batch.fill(
+                atlas,
+                (w - line) / 2.0,
+                27.0,
+                line,
+                1.0,
+                crate::hud::rgba(100, 220, 235, 180),
+            );
+        }
         if let Some(lines) = tooltip {
             ui::tooltip(batch, atlas, &lines, cursor);
         }
@@ -1258,6 +1345,10 @@ impl GraphicsUi {
             }
             return match wd.target {
                 Target::Button(action) => vec![Action::ButtonClick, action],
+                Target::PhoneProfile(profile) => {
+                    profile.apply(s);
+                    vec![Action::ButtonClick, Action::Changed]
+                }
                 Target::Tab(tab) => {
                     self.tab = tab;
                     self.scroll = ui::Scroll::default();
@@ -1318,14 +1409,7 @@ mod tests {
     fn android_quick_screen_includes_performance_controls() {
         let settings = Settings::default();
         let rows = graphics_rows(Level::Simple, &settings, true);
-        for item in [
-            H::Preset,
-            H::ResolutionScale,
-            H::ChunkUpdates,
-            H::UploadBudget,
-            H::BatteryMode,
-            H::Overlay,
-        ] {
+        for item in [H::ResolutionScale, H::BatteryMode, H::Overlay] {
             assert!(
                 rows.iter()
                     .any(|row| matches!(row, Row::Setting(s) if s.item == Item::Horizon(item)))
@@ -1337,6 +1421,30 @@ mod tests {
                 |row| matches!(row, Row::Setting(s) if s.item == Item::Horizon(H::BatteryMode))
             )
         );
+    }
+
+    #[test]
+    fn phone_profiles_apply_and_can_be_saved() {
+        let mut s = Settings::default();
+        s.horizon.overlay = Overlay::Graph;
+        s.horizon.battery = true;
+        for (profile, distance, scale) in [
+            (PhoneProfile::Gb4, 4, 70),
+            (PhoneProfile::Gb6, 8, 80),
+            (PhoneProfile::Gb8, 12, 90),
+            (PhoneProfile::HighEnd, 16, 100),
+        ] {
+            profile.apply(&mut s);
+            assert_eq!(s.horizon.preset, profile.preset());
+            assert_eq!(s.render_distance, distance);
+            assert_eq!(s.horizon.resolution_scale, scale);
+            assert_eq!(s.horizon.overlay, Overlay::Graph);
+            assert!(s.horizon.battery);
+            assert_eq!(
+                crate::graphics::Graphics::parse(&s.horizon.serialize()).preset,
+                profile.preset()
+            );
+        }
     }
 
     #[test]

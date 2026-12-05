@@ -1419,7 +1419,14 @@ impl Title {
         let Some([x0, y0, x1, y1]) = Self::skin_panel(w, h) else {
             return;
         };
-        batch.fill(atlas, x0 - 1.0, y0 - 1.0, x1 - x0 + 2.0, y1 - y0 + 2.0, rgba(255, 255, 255, 40));
+        batch.fill(
+            atlas,
+            x0 - 1.0,
+            y0 - 1.0,
+            x1 - x0 + 2.0,
+            y1 - y0 + 2.0,
+            rgba(255, 255, 255, 40),
+        );
         batch.fill(atlas, x0, y0, x1 - x0, y1 - y0, rgba(0, 0, 0, 120));
         let name = self.cs_name.as_deref().unwrap_or("Player");
         let name = if HudBatch::text_width(atlas, name) > x1 - x0 - 8.0 {
@@ -1993,11 +2000,46 @@ impl Title {
         let mut fade_from = None;
         match &self.mode {
             Mode::Main => {
-                draw_logo(atlas, batch, w);
+                if crate::android_runtime::host_mode() {
+                    // Keep the player's Minecraft logo, then use text rather than
+                    // shipping a Mojang texture for our Rust/CS branding.
+                    batch.sprite_region(
+                        atlas,
+                        "gui/title/minecraft",
+                        [(w / 2.0).floor() - 128.0, 30.0, 256.0, 44.0],
+                        256.0,
+                        64.0,
+                    );
+                    centered(atlas, batch, "RUST EDITION", 73.0, rgba(205, 240, 245, 255));
+                    centered(
+                        atlas,
+                        batch,
+                        cs_brand::TAGLINE,
+                        84.0,
+                        rgba(210, 220, 225, 255),
+                    );
+                    centered(atlas, batch, "CS ENGINE v2", 10.0, rgba(120, 225, 235, 255));
+                    // A slow breathing accent, independent of screen hit testing.
+                    let pulse = (self.started.elapsed().as_secs_f32() * 1.6).sin() * 0.5 + 0.5;
+                    let accent = 38.0 + 20.0 * pulse;
+                    batch.fill(
+                        atlas,
+                        (w - accent) / 2.0,
+                        96.0,
+                        accent,
+                        1.0,
+                        rgba(100, 225, 235, 210),
+                    );
+                } else {
+                    draw_logo(atlas, batch, w);
+                }
                 if crate::android_runtime::host_mode() {
                     self.draw_skin_panel(atlas, batch, w, h, cursor);
                 }
-                if !hide_splash && let Some(splash) = self.splash.as_deref() {
+                if !crate::android_runtime::host_mode()
+                    && !hide_splash
+                    && let Some(splash) = self.splash.as_deref()
+                {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();
                     batch.text(
@@ -2026,8 +2068,13 @@ impl Title {
                 }
                 // CS Engine identity (crates/cs-brand): version line, tagline above it.
                 let version = cs_brand::title_line(horizon_core::VANILLA_VERSION);
-                batch.text(atlas, &version, 2.0, h - 10.0, u32::MAX, true);
-                batch.text(atlas, cs_brand::TAGLINE, 2.0, h - 20.0, 0xFFAAAAAA, true);
+                if crate::android_runtime::host_mode() {
+                    // Keep the attribution footer on a separate row on narrow phones.
+                    batch.text(atlas, &version, 2.0, h - 20.0, u32::MAX, true);
+                } else {
+                    batch.text(atlas, &version, 2.0, h - 10.0, u32::MAX, true);
+                    batch.text(atlas, cs_brand::TAGLINE, 2.0, h - 20.0, 0xFFAAAAAA, true);
+                }
                 // A nightly names its build in the top-left corner, the one spot no button reaches at any GUI
                 // scale, so screenshots and reports say which build they come from.
                 if let Some(nightly) = horizon_core::release::nightly_label() {
@@ -2632,7 +2679,17 @@ impl Title {
                 "gui/sprites/widget/button"
             };
             // Nine-slice approximation: left and right halves of the 200-wide sprite.
-            if let Some(r) = atlas.sprites.get(sprite).copied() {
+            if crate::android_runtime::host_mode() && matches!(self.mode, Mode::Main) {
+                let panel = if !b.enabled {
+                    rgba(27, 35, 40, 190)
+                } else if hover {
+                    rgba(33, 100, 110, 225)
+                } else {
+                    rgba(12, 29, 39, 205)
+                };
+                batch.fill(atlas, b.x, b.y, b.w, 20.0, panel);
+                batch.fill(atlas, b.x, b.y + 19.0, b.w, 1.0, rgba(110, 210, 220, 160));
+            } else if let Some(r) = atlas.sprites.get(sprite).copied() {
                 let half = b.w / 2.0;
                 let mut left = r;
                 left.u1 = r.u0 + (r.u1 - r.u0) * (half / r.w as f32);
