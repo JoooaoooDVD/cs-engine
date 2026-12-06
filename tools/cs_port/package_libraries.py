@@ -31,7 +31,9 @@ def main():
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)
-    primary = out / "libcs_engine.so"
+    # A distinct name is essential: the launcher's fallback already packages
+    # libcs_engine.so. NativeActivity and StarlingActivity load this one.
+    primary = out / "libsunrise_android.so"
     shutil.copyfile(source, primary)
     companions = build_apk.rust_dylibs(ndk, built, out)
     if "libemutls.so" not in companions:

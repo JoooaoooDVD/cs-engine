@@ -1464,6 +1464,10 @@ pub fn cs_start_setup(session: String) -> Result<(), &'static str> {
 
 /// JSON snapshot for the setup UI; no account or session values are returned.
 pub fn cs_setup_stage() -> String {
+    // NativeActivity starts android_main asynchronously; Java may poll first.
+    if APP.get().is_none() {
+        return serde_json::json!({"stage":"idle"}).to_string();
+    }
     if !cs_activity_is_private_named("pro.cslauncher.app.engine.StarlingSetupActivity") {
         return serde_json::json!({"stage":"failed", "message":"CS setup activity is not private"}).to_string();
     }
