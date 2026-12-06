@@ -26,6 +26,8 @@ jobs:
         run: |
           rustc --edition=2024 --test crates/sunrise-client/src/cs_host_pointer.rs -o /tmp/cs-host-pointer-tests
           /tmp/cs-host-pointer-tests
+          rustc --edition=2024 --test crates/sunrise-client/src/cs_host_keyboard.rs -o /tmp/cs-host-keyboard-tests
+          /tmp/cs-host-keyboard-tests
   cs-components:
     name: CS branding, friends backend and e4mc unit tests
     runs-on: ubuntu-24.04

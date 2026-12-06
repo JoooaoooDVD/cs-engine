@@ -78,3 +78,11 @@ invalid non-finite coordinates are ignored. This is only the pointer path:
 key/text input, `nativeHostReleaseAll`, startup, installer, host polling,
 launcher packaging and lifecycle still need integration. It is not a playable
 launcher build and has not been tested on an Android device.
+
+The experimental host input now also queues bounded Minecraft-named keyboard
+presses/releases and committed UTF-8 text, and dispatches them on the Android
+game thread through Sunrise's normalized key/IME handlers. Queue overflow and
+`nativeHostReleaseAll` request release of previously delivered host keys and
+buttons. CS commands, host polling, keyboard visibility and startup remain
+unimplemented; cross-device input, ordering relative to pointer events and
+Android lifecycle have not been tested. This is not a readiness signal.

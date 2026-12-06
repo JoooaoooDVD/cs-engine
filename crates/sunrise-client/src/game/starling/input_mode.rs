@@ -90,6 +90,7 @@ impl Game<'_> {
         if crate::android::keyboard_used() {
             self.input_used(InputMode::KeyboardMouse);
         }
+        self.cs_host_keyboard_frame(event_loop);
         let mut events = crate::android::take_mouse_events();
         events.extend(crate::android::take_cs_host_pointer_events());
         if events.is_empty() {
@@ -135,6 +136,48 @@ impl Game<'_> {
             };
             self.handle_window_event(event_loop, id, event, InputOrigin::User);
         }
+    }
+
+    /// Apply the host keyboard on the game thread using the same normalized
+    /// key dispatcher as winit. Winit's platform KeyEvent field is private.
+    #[cfg(target_os = "android")]
+    fn cs_host_keyboard_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        use crate::android::CsHostKeyboardEvent as E;
+        use std::collections::HashSet;
+        use winit::keyboard::KeyCode;
+        // Only manipulated by the game thread; it tracks the keys that the
+        // host actually delivered, not presses still waiting in the queue.
+        static HELD: std::sync::Mutex<Option<HashSet<KeyCode>>> = std::sync::Mutex::new(None);
+        let mut held_lock = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let held = held_lock.get_or_insert_with(HashSet::new);
+        for event in crate::android::take_cs_host_keyboard_events() {
+            match event {
+                E::Key(token, down) => {
+                    let Some(key) = sunrise_client::keybinds::key_code(&token) else { continue };
+                    // Do not treat repeated overlay downs as key repeats.
+                    if down && !held.insert(key) { continue; }
+                    if !down && !held.remove(&key) { continue; }
+                    self.cs_host_dispatch_key(event_loop, key, down);
+                }
+                E::Text(text) => self.ime_commit(&text),
+                E::ReleaseAll => {
+                    for key in held.drain() { self.cs_host_dispatch_key(event_loop, key, false); }
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn cs_host_dispatch_key(&mut self, event_loop: &dyn EventLoopCtl, key: winit::keyboard::KeyCode, down: bool) {
+        use winit::keyboard::PhysicalKey;
+        if down { self.physical_keys.insert(key); } else { self.physical_keys.remove(&key); }
+        self.modifiers = sunrise_client::input_mode::held_modifiers(&self.physical_keys);
+        self.input_used(InputMode::KeyboardMouse);
+        self.dispatch_window_key(event_loop, super::WindowKeyInput {
+            physical: PhysicalKey::Code(key),
+            state: if down { ElementState::Pressed } else { ElementState::Released },
+            repeat: false, text: None, shortcut: None,
+        }, |_| false);
     }
 
     /// A mouse's left button on a card drawn for the touch screen (the Starling folder's or

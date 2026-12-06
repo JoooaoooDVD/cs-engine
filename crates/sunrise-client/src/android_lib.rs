@@ -133,6 +133,29 @@ pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNat
     _env: jni::JNIEnv, _class: jni::objects::JClass, x: jni::sys::jfloat, y: jni::sys::jfloat,
 ) { sunrise_client::android::cs_host_scroll(x, y); }
 
+/// Key and committed-text input from the CS overlay. Host commands such as
+/// cs:exit are deliberately not accepted until their lifecycle is implemented.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostKey(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, token: jni::objects::JString, down: jni::sys::jboolean,
+) {
+    if let Ok(value) = env.get_string(&token) {
+        sunrise_client::android::cs_host_key(value.into(), down != 0);
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostText(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, text: jni::objects::JString,
+) {
+    if let Ok(value) = env.get_string(&text) {
+        sunrise_client::android::cs_host_text(value.into());
+    }
+}
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostReleaseAll(
+    _env: jni::JNIEnv, _class: jni::objects::JClass,
+) { sunrise_client::android::cs_host_release_all(); }
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.

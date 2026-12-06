@@ -43,7 +43,7 @@ def main():
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeInstall",
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeReady",
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeVersion",
-        "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostKey",
+        "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostPoll",
     ]
     missing = [name for name in required if name not in symbols]
     queries = required[:3]
@@ -55,6 +55,11 @@ def main():
     absent_pointer = [name for name in pointer if name not in symbols]
     if absent_pointer:
         sys.exit(f"CS pointer JNI exports unexpectedly absent: {absent_pointer}")
+    keyboard = ["Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHost" + name
+                for name in ("Key", "Text", "ReleaseAll")]
+    absent_keyboard = [name for name in keyboard if name not in symbols]
+    if absent_keyboard:
+        sys.exit(f"CS keyboard JNI exports unexpectedly absent: {absent_keyboard}")
     if "starling_on_create" not in symbols:
         sys.exit("Sunrise Android entry point is absent")
     if not missing:

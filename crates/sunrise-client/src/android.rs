@@ -1272,6 +1272,27 @@ pub fn take_cs_host_pointer_events() -> Vec<MouseEvent> {
 }
 
 
+#[path = "cs_host_keyboard.rs"]
+mod cs_host_keyboard;
+pub use cs_host_keyboard::Event as CsHostKeyboardEvent;
+fn cs_keyboard_queue() -> &'static std::sync::Mutex<cs_host_keyboard::KeyboardQueue> {
+    static QUEUE: OnceLock<std::sync::Mutex<cs_host_keyboard::KeyboardQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(cs_host_keyboard::KeyboardQueue::default()))
+}
+pub fn cs_host_key(token: String, down: bool) {
+    cs_keyboard_queue().lock().unwrap_or_else(|e| e.into_inner()).key(token, down);
+}
+pub fn cs_host_text(text: String) {
+    cs_keyboard_queue().lock().unwrap_or_else(|e| e.into_inner()).text(text);
+}
+pub fn cs_host_release_all() {
+    cs_keyboard_queue().lock().unwrap_or_else(|e| e.into_inner()).release_all();
+    cs_host_release_pointer();
+}
+pub fn take_cs_host_keyboard_events() -> Vec<CsHostKeyboardEvent> {
+    cs_keyboard_queue().lock().unwrap_or_else(|e| e.into_inner()).drain()
+}
+
 /// Android took the captured pointer back while the game held it (StarlingActivity).
 static POINTER_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
