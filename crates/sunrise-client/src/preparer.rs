@@ -131,8 +131,9 @@ pub fn start(resources: PathBuf) {
 #[cfg(target_os = "android")]
 pub fn start_cs(session_file: PathBuf) -> Result<(), &'static str> {
     if !crate::platform::registered() { return Err("Starling platform is not initialized"); }
-    let private = crate::logging::private_home();
-    let engine = private.join("cs-starling");
+    // The setup process sets SUNRISE_PRIVATE to the validated Starling root,
+    // so all preparation scratch files, runtime and kit stay under that root.
+    let engine = crate::logging::private_home();
     let sessions = engine.join("sessions").canonicalize().map_err(|_| "Starling session directory is unavailable")?;
     let engine_canonical = engine.canonicalize().map_err(|_| "Starling home is unavailable")?;
     if sessions.parent() != Some(engine_canonical.as_path()) { return Err("Invalid Starling session directory"); }

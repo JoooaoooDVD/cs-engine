@@ -1412,11 +1412,11 @@ mod cs_launch_contract;
 /// Read the explicit intent, not a shared file or process argument. Failure is
 /// distinct from a missing extra: a failed read must not silently open another
 /// launcher or game. The activity must be non-exported in the CS APK.
-fn cs_launch_extra() -> Result<Option<String>, &'static str> {
+fn cs_intent_extra(name: &str) -> Result<Option<String>, &'static str> {
     with_activity(|env, activity| {
         let intent = env.call_method(activity, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
         if intent.is_null() { return Ok(None); }
-        let key = env.new_string("cs_launch")?;
+        let key = env.new_string(name)?;
         let value = env.call_method(&intent, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", &[jni::objects::JValue::Object(&key)])?.l()?;
         if value.is_null() { return Ok(None); }
         let value = jni::objects::JString::from(value);
@@ -1464,6 +1464,12 @@ pub fn cs_start_setup(session: String) -> Result<(), &'static str> {
 
 /// JSON snapshot for the setup UI; no account or session values are returned.
 pub fn cs_setup_stage() -> String {
+    if !cs_activity_is_private_named("pro.cslauncher.app.engine.StarlingSetupActivity") {
+        return serde_json::json!({"stage":"failed", "message":"CS setup activity is not private"}).to_string();
+    }
+    if let Some(error) = CS_SETUP_ERROR.get() {
+        return serde_json::json!({"stage":"failed", "message":error}).to_string();
+    }
     use crate::preparer::Stage;
     let value = match crate::preparer::stage() {
         Stage::Idle => serde_json::json!({"stage":"idle"}),
@@ -1474,6 +1480,48 @@ pub fn cs_setup_stage() -> String {
         Stage::Failed(message) => serde_json::json!({"stage":"failed", "message":message}),
     };
     value.to_string()
+}
+
+static CS_SETUP_ERROR: OnceLock<String> = OnceLock::new();
+
+/// The setup activity owns this separate process. Install only the platform
+/// services the preparer needs; never start the embedded launcher or a game.
+/// The Java activity polls `nativeSetupStage` and finishes the process when
+/// done or cancelled; it must remain foreground during the download.
+fn cs_setup_main(private: &Path, session: String) -> ! {
+    let engine = private.join("cs-starling");
+    if std::fs::create_dir_all(&engine).is_err() { cs_abort_launch("Cannot open Starling home"); }
+    // SAFETY: this is before any worker thread started by this library.
+    unsafe {
+        std::env::set_var("SUNRISE_HOME", &engine);
+        std::env::set_var("SUNRISE_PRIVATE", &engine);
+        std::env::set_var("SUNRISE_TELEMETRY_URL", "off");
+        std::env::set_var("SUNRISE_NO_DISCORD", "1");
+    }
+    logging::set_console(logcat);
+    logging::init(&engine.join("setup"), "Starling setup");
+    crate::platform::set(crate::platform::Hooks {
+        open_folder, pick_file, clipboard_get, clipboard_set, open_link, seal: seal_secret,
+        open: open_secret, library_dir, asset, keep_working,
+    });
+    sunrise_protocol::set_name_servers(dns_servers);
+    if let Err(error) = cs_start_setup(session) {
+        let _ = CS_SETUP_ERROR.set(error.into());
+    }
+    // Pump lifecycle events on android_main. Parking this thread would block
+    // NativeActivity's synchronized window/destroy callbacks and cause an ANR.
+    let app = android_app();
+    loop {
+        use winit::platform::android::activity::{MainEvent, PollEvent};
+        let mut destroyed = false;
+        app.poll_events(None, |event| {
+            if matches!(event, PollEvent::Main(MainEvent::Destroy)) { destroyed = true; }
+        });
+        if destroyed {
+            // SAFETY: setup owns an isolated process and will not restart here.
+            unsafe { _exit(0) }
+        }
+    }
 }
 
 /// Abort a refused host launch without honoring the bundled launcher's restart
@@ -1847,7 +1895,14 @@ pub fn main(
     let _ = std::fs::create_dir_all(&private);
     // JNI intent inspection requires APP. Set it once before selecting startup.
     let _ = APP.set(app.clone());
-    let cs = match cs_launch_extra() {
+    if cs_activity_is_private_named("pro.cslauncher.app.engine.StarlingSetupActivity") {
+        let session = match cs_intent_extra("cs_setup_session") {
+            Ok(Some(value)) if value.len() <= 4096 => value,
+            _ => cs_abort_launch("Missing or invalid private setup session"),
+        };
+        cs_setup_main(&private, session);
+    }
+    let cs = match cs_intent_extra("cs_launch") {
         Ok(Some(json)) => match cs_launch_plan(&private, &json) {
             Ok(plan) => Some(plan),
             Err(error) => cs_abort_launch(error)
@@ -1885,7 +1940,7 @@ pub fn main(
     // SAFETY: no other thread of ours runs yet; the game reads these from its threads afterwards.
     unsafe {
         std::env::set_var("SUNRISE_HOME", &home);
-        std::env::set_var("SUNRISE_PRIVATE", &private);
+        std::env::set_var("SUNRISE_PRIVATE", if cs_host { private.join("cs-starling") } else { private.clone() });
         for (name, value) in &env {
             std::env::set_var(name, value);
         }
