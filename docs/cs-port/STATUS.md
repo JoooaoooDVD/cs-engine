@@ -70,3 +70,11 @@ A resource-only helper checks `home/resources` against `home/preparer/kit`,
 but is deliberately not used as the launcher readiness signal: complete files
 alone do not establish a working host. Extra launch arguments are rejected
 rather than passed through until their Sunrise meanings can be validated.
+
+The experimental engine now accepts launcher cursor, look, button and wheel
+JNI calls into a bounded queue consumed by Sunrise's Android game input loop.
+On overflow it releases the host buttons rather than silently losing releases;
+invalid non-finite coordinates are ignored. This is only the pointer path:
+key/text input, `nativeHostReleaseAll`, startup, installer, host polling,
+launcher packaging and lifecycle still need integration. It is not a playable
+launcher build and has not been tested on an Android device.

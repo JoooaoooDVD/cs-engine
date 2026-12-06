@@ -111,6 +111,28 @@ pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNat
     }
 }
 
+/// Pointer controls from CS Launcher's overlay. Other host methods and the
+/// CS launch path are not complete, so `nativeReady` still returns false.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostCursor(
+    _env: jni::JNIEnv, _class: jni::objects::JClass, x: jni::sys::jdouble, y: jni::sys::jdouble,
+) { sunrise_client::android::cs_host_cursor(x, y); }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostLook(
+    _env: jni::JNIEnv, _class: jni::objects::JClass, x: jni::sys::jdouble, y: jni::sys::jdouble,
+) { sunrise_client::android::cs_host_look(x, y); }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostButton(
+    _env: jni::JNIEnv, _class: jni::objects::JClass, button: jni::sys::jint, down: jni::sys::jboolean,
+) { sunrise_client::android::cs_host_button(button, down != 0); }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostScroll(
+    _env: jni::JNIEnv, _class: jni::objects::JClass, x: jni::sys::jfloat, y: jni::sys::jfloat,
+) { sunrise_client::android::cs_host_scroll(x, y); }
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.

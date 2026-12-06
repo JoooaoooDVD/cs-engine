@@ -1236,6 +1236,42 @@ mod input {
 
 pub use input::{MouseEvent, keyboard_used, pad_state, take_mouse_events};
 
+// The launcher's overlay sends pointer events through JNI. The queue is
+// independent from physical Android mouse input and bounded during suspension.
+#[path = "cs_host_pointer.rs"]
+mod cs_host_pointer;
+fn cs_pointer_queue() -> &'static std::sync::Mutex<cs_host_pointer::PointerQueue> {
+    static QUEUE: OnceLock<std::sync::Mutex<cs_host_pointer::PointerQueue>> = OnceLock::new();
+    QUEUE.get_or_init(|| std::sync::Mutex::new(cs_host_pointer::PointerQueue::default()))
+}
+fn cs_pointer(event: cs_host_pointer::Event) {
+    cs_pointer_queue().lock().unwrap_or_else(|e| e.into_inner()).push(event);
+}
+pub fn cs_host_cursor(x: f64, y: f64) { cs_pointer(cs_host_pointer::Event::Cursor(x, y)); }
+pub fn cs_host_look(x: f64, y: f64) { cs_pointer(cs_host_pointer::Event::Look(x, y)); }
+pub fn cs_host_button(button: i32, down: bool) {
+    if let Ok(button) = u8::try_from(button) { cs_pointer(cs_host_pointer::Event::Button(button, down)); }
+}
+pub fn cs_host_scroll(x: f32, y: f32) { cs_pointer(cs_host_pointer::Event::Scroll(x, y)); }
+pub fn cs_host_release_pointer() {
+    cs_pointer_queue().lock().unwrap_or_else(|e| e.into_inner()).release_all();
+}
+/// Consume the launcher's pointer events on the game thread.
+pub fn take_cs_host_pointer_events() -> Vec<MouseEvent> {
+    use cs_host_pointer::Event;
+    use winit::event::MouseButton;
+    cs_pointer_queue().lock().unwrap_or_else(|e| e.into_inner()).drain().into_iter().map(|event| match event {
+        Event::Cursor(x, y) => MouseEvent::Moved(x, y),
+        Event::Look(x, y) => MouseEvent::Motion(x, y),
+        Event::Scroll(x, y) => MouseEvent::Wheel(x, y),
+        Event::Button(button, down) => MouseEvent::Button(match button {
+            0 => MouseButton::Left, 1 => MouseButton::Right, 2 => MouseButton::Middle,
+            3 => MouseButton::Back, _ => MouseButton::Forward,
+        }, down),
+    }).collect()
+}
+
+
 /// Android took the captured pointer back while the game held it (StarlingActivity).
 static POINTER_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

@@ -90,7 +90,8 @@ impl Game<'_> {
         if crate::android::keyboard_used() {
             self.input_used(InputMode::KeyboardMouse);
         }
-        let events = crate::android::take_mouse_events();
+        let mut events = crate::android::take_mouse_events();
+        events.extend(crate::android::take_cs_host_pointer_events());
         if events.is_empty() {
             return;
         }

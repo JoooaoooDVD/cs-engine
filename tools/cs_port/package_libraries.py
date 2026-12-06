@@ -50,6 +50,11 @@ def main():
     absent_queries = [name for name in queries if name not in symbols]
     if absent_queries:
         sys.exit(f"CS JNI query/installer exports unexpectedly absent: {absent_queries}")
+    pointer = ["Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHost" + name
+               for name in ("Cursor", "Look", "Button", "Scroll")]
+    absent_pointer = [name for name in pointer if name not in symbols]
+    if absent_pointer:
+        sys.exit(f"CS pointer JNI exports unexpectedly absent: {absent_pointer}")
     if "starling_on_create" not in symbols:
         sys.exit("Sunrise Android entry point is absent")
     if not missing:

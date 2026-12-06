@@ -22,6 +22,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test old launcher JSON contract (bridge not wired)
         run: cargo test --manifest-path tools/cs-launch-contract/Cargo.toml
+      - name: Test bounded CS launcher pointer queue
+        run: |
+          rustc --edition=2024 --test crates/sunrise-client/src/cs_host_pointer.rs -o /tmp/cs-host-pointer-tests
+          /tmp/cs-host-pointer-tests
   cs-components:
     name: CS branding, friends backend and e4mc unit tests
     runs-on: ubuntu-24.04
