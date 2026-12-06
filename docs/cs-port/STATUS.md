@@ -95,3 +95,7 @@ argument subset. Invalid requests fail closed; session details are not logged.
 The existing CS launcher sends host-input and display/appearance overrides
 that this route still rejects. No Starling activity or installer is packaged in
 the launcher yet; this is an untested experimental startup path, not Play.
+
+A thread-safe snapshot reports captured-pointer and focused-text bits for the
+CS overlay. Microphone and skin-request bits remain unsupported and unset.
+This has not been validated against a live CS activity or Android lifecycle.

@@ -1272,6 +1272,11 @@ pub fn take_cs_host_pointer_events() -> Vec<MouseEvent> {
 }
 
 
+#[path = "cs_host_poll.rs"]
+mod cs_host_poll;
+pub fn cs_host_publish_state(captured: bool, text_focused: bool) { cs_host_poll::publish(captured, text_focused); }
+pub fn cs_host_poll() -> i32 { cs_host_poll::poll() }
+
 #[path = "cs_host_keyboard.rs"]
 mod cs_host_keyboard;
 pub use cs_host_keyboard::Event as CsHostKeyboardEvent;
@@ -1446,6 +1451,15 @@ fn cs_activity_is_private() -> bool {
         let info = env.call_method(&pm, "getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;", &[jni::objects::JValue::Object(&component), jni::objects::JValue::Int(0)])?.l()?;
         Ok(!env.get_field(&info, "exported", "Z")?.z()?)
     }).unwrap_or(false)
+}
+
+/// Abort a refused host launch without honoring the bundled launcher's restart
+/// markers. In particular never fall back to another profile or engine.
+fn cs_abort_launch(error: &str) -> ! {
+    logcat(log::Level::Error, &format!("CS launch refused: {error}"));
+    let _ = with_activity(|env, activity| env.call_method(activity, "finish", "()V", &[]).map(drop));
+    // SAFETY: the dedicated game process cannot be reused after NativeActivity starts.
+    unsafe { _exit(1) }
 }
 
 /// Prepare the restricted experimental CS startup route. This is not used by
@@ -1813,16 +1827,10 @@ pub fn main(
     let cs = match cs_launch_extra() {
         Ok(Some(json)) => match cs_launch_plan(&private, &json) {
             Ok(plan) => Some(plan),
-            Err(error) => {
-                logcat(log::Level::Error, &format!("CS launch refused: {error}"));
-                finish_and_exit()
-            }
+            Err(error) => cs_abort_launch(error)
         },
         Ok(None) => None,
-        Err(error) => {
-            logcat(log::Level::Error, &format!("CS launch refused: {error}"));
-            finish_and_exit()
-        }
+        Err(error) => cs_abort_launch(error)
     };
     let cs_host = cs.is_some();
     let mut notes = Vec::new();

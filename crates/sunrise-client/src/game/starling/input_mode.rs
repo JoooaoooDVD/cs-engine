@@ -94,10 +94,14 @@ impl Game<'_> {
         let mut events = crate::android::take_mouse_events();
         events.extend(crate::android::take_cs_host_pointer_events());
         if events.is_empty() {
+            let keyboard = self.text_field_focused();
+            crate::android::cs_host_publish_state(self.captured, keyboard);
             return;
         }
         self.input_used(InputMode::KeyboardMouse);
         let Some(id) = self.window.as_ref().map(|w| w.id()) else {
+            let keyboard = self.text_field_focused();
+            crate::android::cs_host_publish_state(self.captured, keyboard);
             return;
         };
         let device_id = DeviceId::dummy();
@@ -136,6 +140,8 @@ impl Game<'_> {
             };
             self.handle_window_event(event_loop, id, event, InputOrigin::User);
         }
+        let keyboard = self.text_field_focused();
+        crate::android::cs_host_publish_state(self.captured, keyboard);
     }
 
     /// Apply the host keyboard on the game thread using the same normalized

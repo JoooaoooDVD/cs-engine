@@ -43,7 +43,7 @@ def main():
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeInstall",
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeReady",
         "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeVersion",
-        "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostPoll",
+        "Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostSkin",
     ]
     missing = [name for name in required if name not in symbols]
     queries = required[:3]
@@ -56,7 +56,7 @@ def main():
     if absent_pointer:
         sys.exit(f"CS pointer JNI exports unexpectedly absent: {absent_pointer}")
     keyboard = ["Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHost" + name
-                for name in ("Key", "Text", "ReleaseAll")]
+                for name in ("Key", "Text", "ReleaseAll", "Poll")]
     absent_keyboard = [name for name in keyboard if name not in symbols]
     if absent_keyboard:
         sys.exit(f"CS keyboard JNI exports unexpectedly absent: {absent_keyboard}")

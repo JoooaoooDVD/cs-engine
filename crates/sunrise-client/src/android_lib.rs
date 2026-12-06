@@ -156,6 +156,13 @@ pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNat
     _env: jni::JNIEnv, _class: jni::objects::JClass,
 ) { sunrise_client::android::cs_host_release_all(); }
 
+/// Snapshot of pointer capture and focused text field; unsupported microphone
+/// and skin-dialog flags deliberately remain off.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNative_nativeHostPoll(
+    _env: jni::JNIEnv, _class: jni::objects::JClass,
+) -> jni::sys::jint { sunrise_client::android::cs_host_poll() }
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.
