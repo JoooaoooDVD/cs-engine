@@ -99,3 +99,8 @@ the launcher yet; this is an untested experimental startup path, not Play.
 A thread-safe snapshot reports captured-pointer and focused-text bits for the
 CS overlay. Microphone and skin-request bits remain unsupported and unset.
 This has not been validated against a live CS activity or Android lifecycle.
+
+The Android setup workflow also constructs and verifies the actual
+`prepare-kit.zip` (pinned Sunrise exporter classes, no game jars) and ARM64
+Java/Javac helper executables. These are experimental build inputs only: the
+CS launcher still does not package or invoke a working Starling installer.

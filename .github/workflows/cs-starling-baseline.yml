@@ -20,7 +20,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test old launcher JSON contract (bridge not wired)
+      - name: Test restricted launcher JSON and isolated storage contract
         run: cargo test --manifest-path tools/cs-launch-contract/Cargo.toml
       - name: Test bounded CS launcher pointer queue
         run: |
@@ -62,6 +62,39 @@ jobs:
       - run: cargo test -p sunrise-client-render --lib cs_title_edition::tests
       - name: Test actual Friends screen layout and actions
         run: cargo test -p cs-friends-ui-probe
+  android-setup:
+    name: Android setup inputs (experimental, no APK)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+      - name: Pinned Rust
+        run: bash tools/ci/rustup_install.sh --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cs-starling-preparer-host
+      - name: Test setup-kit verification
+        run: python3 -m unittest discover -s tools/cs_port -p 'test_package_setup.py' -v
+      - name: Build and verify preparation assets and Android Java helpers
+        run: python3 tools/cs_port/package_setup.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EXPERIMENTAL-NOT-CS-INSTALLER-setup-inputs
+          path: target/cs-setup-experimental/
+          if-no-files-found: error
+          retention-days: 7
   android:
     name: ARM64 staged Sunrise baseline (not CS host)
     runs-on: ubuntu-24.04
