@@ -1440,17 +1440,40 @@ fn cs_instances_root(private: &Path) -> Result<PathBuf, &'static str> {
 
 /// Do not accept host requests through Starling's upstream exported activity.
 /// Only the dedicated, non-exported launcher activity may send them.
-fn cs_activity_is_private() -> bool {
+fn cs_activity_is_private_named(expected: &str) -> bool {
     with_activity(|env, activity| {
         let component = env.call_method(activity, "getComponentName", "()Landroid/content/ComponentName;", &[])?.l()?;
         let class = env.call_method(&component, "getClassName", "()Ljava/lang/String;", &[])?.l()?;
         let class = jni::objects::JString::from(class);
         let class: String = env.get_string(&class)?.into();
-        if class != "pro.cslauncher.app.engine.StarlingGameActivity" { return Ok(false); }
+        if class != expected { return Ok(false); }
         let pm = env.call_method(activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
         let info = env.call_method(&pm, "getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;", &[jni::objects::JValue::Object(&component), jni::objects::JValue::Int(0)])?.l()?;
         Ok(!env.get_field(&info, "exported", "Z")?.z()?)
     }).unwrap_or(false)
+}
+
+/// The preparation entry point is usable only from the dedicated, private CS
+/// setup activity after the Android platform has initialized.
+pub fn cs_start_setup(session: String) -> Result<(), &'static str> {
+    if !cs_activity_is_private_named("pro.cslauncher.app.engine.StarlingSetupActivity") {
+        return Err("CS setup activity is not private");
+    }
+    crate::preparer::start_cs(PathBuf::from(session))
+}
+
+/// JSON snapshot for the setup UI; no account or session values are returned.
+pub fn cs_setup_stage() -> String {
+    use crate::preparer::Stage;
+    let value = match crate::preparer::stage() {
+        Stage::Idle => serde_json::json!({"stage":"idle"}),
+        Stage::Java(done, total, _) => serde_json::json!({"stage":"java", "done":done, "total":total}),
+        Stage::Unpacking => serde_json::json!({"stage":"unpacking"}),
+        Stage::Preparing(message) => serde_json::json!({"stage":"preparing", "message":message}),
+        Stage::Done => serde_json::json!({"stage":"done"}),
+        Stage::Failed(message) => serde_json::json!({"stage":"failed", "message":message}),
+    };
+    value.to_string()
 }
 
 /// Abort a refused host launch without honoring the bundled launcher's restart
@@ -1465,7 +1488,7 @@ fn cs_abort_launch(error: &str) -> ! {
 /// Prepare the restricted experimental CS startup route. This is not used by
 /// the production launcher until its installer, lifecycle and host are ready.
 fn cs_launch_plan(private: &Path, json: &str) -> Result<(PathBuf, Vec<String>), &'static str> {
-    if !cs_activity_is_private() { return Err("CS host activity is not private"); }
+    if !cs_activity_is_private_named("pro.cslauncher.app.engine.StarlingGameActivity") { return Err("CS host activity is not private"); }
     if json.len() > 32 * 1024 { return Err("CS launch request too large"); }
     let launch = cs_launch_contract::Launch::parse(json).map_err(|_| "Invalid CS launch request")?;
     let engine_home = private.join("cs-starling");

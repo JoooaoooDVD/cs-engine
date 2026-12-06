@@ -471,3 +471,19 @@ fn the_app_is_starlings_and_asks_for_two_scopes() {
     assert_eq!(SCOPE, "XboxLive.signin offline_access");
     assert!(Endpoints::live().microsoft.contains("/consumers/"));
 }
+
+#[test]
+fn launcher_session_requires_ownership_and_matching_profile() {
+    let (m, ep) = mock(|_| {});
+    let account = verify_launcher_session_at(&ep, "mc-token", "069a79f4-44e9-4726-a5be-fca90e38aaf5").unwrap();
+    assert_eq!(account.uuid, UUID);
+    assert_eq!(m.lock().unwrap().log.iter().map(|r| r.1.as_str()).collect::<Vec<_>>(),
+        ["/mc/entitlements/mcstore", "/mc/minecraft/profile"]);
+    assert!(verify_launcher_session_at(&ep, "mc-token", "11111111111111111111111111111111").is_err());
+    assert!(verify_launcher_session_at(&ep, "", UUID).is_err());
+    assert!(verify_launcher_session_at(&ep, "mc-token", "bad").is_err());
+    let (_, no_game) = mock(|m| m.owns_game = false);
+    assert!(verify_launcher_session_at(&no_game, "mc-token", UUID).is_err());
+    let (_, no_profile) = mock(|m| m.no_profile = true);
+    assert!(verify_launcher_session_at(&no_profile, "mc-token", UUID).is_err());
+}

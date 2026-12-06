@@ -560,6 +560,26 @@ fn profile(ep: &Endpoints, token: &str) -> Result<Account, String> {
     })
 }
 
+/// Verify a launcher-supplied Minecraft access token against Mojang before
+/// using it for preparation. Only the official production endpoint is used;
+/// no token or response is included in an error or a debug string.
+pub fn verify_launcher_session(token: &str, expected_uuid: &str) -> Result<Account, String> {
+    verify_launcher_session_at(&Endpoints::live(), token, expected_uuid)
+}
+
+fn verify_launcher_session_at(ep: &Endpoints, token: &str, expected_uuid: &str) -> Result<Account, String> {
+    let expected = expected_uuid.replace('-', "").to_ascii_lowercase();
+    if token.is_empty() || expected.len() != 32 || !expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid Minecraft account session.".into());
+    }
+    if !owns_game(ep, token)? {
+        return Err("This account does not own Minecraft: Java Edition.".into());
+    }
+    let account = profile(ep, token)?;
+    if account.uuid != expected { return Err("Minecraft account does not match the launcher session.".into()); }
+    Ok(account)
+}
+
 /// What the secret store keeps for one account.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Secrets {

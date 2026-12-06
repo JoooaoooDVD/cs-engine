@@ -60,6 +60,10 @@ def main():
     absent_keyboard = [name for name in keyboard if name not in symbols]
     if absent_keyboard:
         sys.exit(f"CS keyboard JNI exports unexpectedly absent: {absent_keyboard}")
+    setup = ["Java_pro_cslauncher_app_engine_StarlingNative_native" + name for name in ("StartSetup", "SetupStage")]
+    absent_setup = [name for name in setup if name not in symbols]
+    if absent_setup:
+        sys.exit(f"Starling setup JNI exports unexpectedly absent: {absent_setup}")
     if "starling_on_create" not in symbols:
         sys.exit("Sunrise Android entry point is absent")
     if not missing:

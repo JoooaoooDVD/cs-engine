@@ -104,3 +104,11 @@ The Android setup workflow also constructs and verifies the actual
 `prepare-kit.zip` (pinned Sunrise exporter classes, no game jars) and ARM64
 Java/Javac helper executables. These are experimental build inputs only: the
 CS launcher still does not package or invoke a working Starling installer.
+
+The experimental engine now includes an Android setup entry point that checks
+a short-lived Microsoft session's ownership and matching profile with Mojang,
+downloads the pinned and hash-verified game inputs into a separate Starling
+folder, and runs the actual Sunrise Android preparer. Its stage can be read via
+JNI. It requires an initialized, non-exported `StarlingSetupActivity` and
+packaged setup assets/helpers, neither of which exists in CS Launcher yet. It
+has not run on a phone, and it cannot yet report a launcher-ready engine.

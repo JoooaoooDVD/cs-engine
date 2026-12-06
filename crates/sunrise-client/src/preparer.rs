@@ -124,11 +124,72 @@ pub fn start(resources: PathBuf) {
     }
 }
 
+/// Start the CS launcher's resource preparation inside an initialized Android
+/// activity process. The caller owns the activity lifecycle and progress UI.
+/// The session is consumed once and ownership is checked against Mojang before
+/// downloading; existing CS Engine files are never read or replaced.
+#[cfg(target_os = "android")]
+pub fn start_cs(session_file: PathBuf) -> Result<(), &'static str> {
+    if !crate::platform::registered() { return Err("Starling platform is not initialized"); }
+    let private = crate::logging::private_home();
+    let engine = private.join("cs-starling");
+    let sessions = engine.join("sessions").canonicalize().map_err(|_| "Starling session directory is unavailable")?;
+    let engine_canonical = engine.canonicalize().map_err(|_| "Starling home is unavailable")?;
+    if sessions.parent() != Some(engine_canonical.as_path()) { return Err("Invalid Starling session directory"); }
+    let session = session_file.canonicalize().map_err(|_| "Launcher session is unavailable")?;
+    if session.parent() != Some(sessions.as_path()) || !session.is_file() { return Err("Invalid launcher session"); }
+    let Some(runtime) = starling_account::java::android_runtime(std::env::consts::ARCH) else {
+        return Err("No Android preparation runtime is available");
+    };
+    let started = Instant::now();
+    {
+        let mut stage = shared();
+        if matches!(*stage, Stage::Java(..) | Stage::Unpacking | Stage::Preparing(_)) { return Err("Preparation is already running"); }
+        *stage = Stage::Preparing("Verifying Minecraft ownership".into());
+    }
+    let spawned = std::thread::Builder::new().name("cs-starling-preparer".into()).spawn(move || {
+        let result = (|| -> Result<(), String> {
+            let account = crate::auth::AuthSession::load(&session)
+                .map_err(|_| "Could not read the private launcher session".to_owned())?;
+            if account.is_ely() { return Err("A Microsoft account owning Minecraft is required".into()); }
+            starling_account::verify_launcher_session(account.access_token(), &format!("{:032x}", account.uuid))?;
+            drop(account);
+            *shared() = Stage::Preparing("Downloading verified game files".into());
+            let files_root = engine.join("downloads");
+            let files = starling_account::files::download(
+                &starling_account::files::Sources::live(),
+                &starling_account::files::Pins::starling(),
+                &files_root,
+                starling_account::files::Wanted { server: true, libraries: true, assets: true },
+                &|p| { *shared() = Stage::Preparing(format!("Game files: {} / {}", p.files, p.files_total)); },
+                &|| false,
+            )?;
+            let server = files.server_jar.ok_or("Verified server data is missing")?;
+            *shared() = Stage::Java(0, runtime.size, started);
+            run_from_files(&engine.join("resources"), started, &files_root, &server)
+        })();
+        *shared() = match result {
+            Ok(()) => Stage::Done,
+            Err(e) => Stage::Failed(e),
+        };
+    });
+    if spawned.is_err() {
+        *shared() = Stage::Failed("Could not start preparation".into());
+        return Err("Could not start preparation");
+    }
+    Ok(())
+}
+
 fn run(resources: &Path, started: Instant) -> Result<(), String> {
-    let runtime = starling_account::java::android_runtime(std::env::consts::ARCH)
-        .ok_or("No Java runtime is available for this architecture.")?;
     let server_jar = crate::accounts::server_jar()
         .ok_or("The game files are not all there: download them again.")?;
+    run_from_files(resources, started, &crate::accounts::files_root(), &server_jar)
+}
+
+/// Shared actual preparation after the official files have been verified.
+fn run_from_files(resources: &Path, started: Instant, files_root: &Path, server_jar: &Path) -> Result<(), String> {
+    let runtime = starling_account::java::android_runtime(std::env::consts::ARCH)
+        .ok_or("No Java runtime is available for this architecture.")?;
     let library = crate::platform::library_dir().ok_or("Starling cannot find its own files.")?;
     let home = home();
     let kit = home.join("kit");
@@ -181,8 +242,8 @@ fn run(resources: &Path, started: Instant) -> Result<(), String> {
         &sunrise_prepare::Options {
             root: kit.clone(),
             import: true,
-            minecraft_dir: Some(crate::accounts::files_root()),
-            server_jar: Some(server_jar),
+            minecraft_dir: Some(files_root.to_path_buf()),
+            server_jar: Some(server_jar.to_path_buf()),
             java_home: None,
             inputs: Default::default(),
             output: None,
@@ -194,7 +255,7 @@ fn run(resources: &Path, started: Instant) -> Result<(), String> {
     )?;
     // The sounds: `prepare` leaves them out (the desktop launcher copies them after it,
     // backend.rs). Without them the game plays, silent.
-    copy_sounds(&kit)?;
+    copy_sounds(&kit, files_root)?;
     let missing = sunrise_prepare::check(&kit, &made)?;
     if !missing.is_empty() {
         return Err(format!(
@@ -219,8 +280,8 @@ fn run(resources: &Path, started: Instant) -> Result<(), String> {
 }
 
 /// The fetched files' sounds into `kit`'s prepared folder (sunrise-prepare's `sounds`).
-fn copy_sounds(kit: &Path) -> Result<(), String> {
-    sunrise_prepare::sounds(kit, Some(&crate::accounts::files_root()), &|line| {
+fn copy_sounds(kit: &Path, files_root: &Path) -> Result<(), String> {
+    sunrise_prepare::sounds(kit, Some(files_root), &|line| {
         log::info!("Sunrise: preparing: {line}");
         *shared() = Stage::Preparing(line.to_owned());
     })

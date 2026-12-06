@@ -163,6 +163,37 @@ pub extern "system" fn Java_com_craftstudio_cslauncher_engine_horizon_HorizonNat
     _env: jni::JNIEnv, _class: jni::objects::JClass,
 ) -> jni::sys::jint { sunrise_client::android::cs_host_poll() }
 
+/// Starts real resource preparation from a fresh private launcher session.
+/// Null means started, otherwise a short error. The activity is verified by
+/// the engine and must not be exported; no CS launch is enabled by this call.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pro_cslauncher_app_engine_StarlingNative_nativeStartSetup(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass, session: jni::objects::JString,
+) -> jni::sys::jstring {
+    let parsed = env.get_string(&session).map(|s| -> String { s.into() });
+    let result = match parsed {
+        Ok(session) => sunrise_client::android::cs_start_setup(session),
+        Err(_) => Err("Invalid setup request"),
+    };
+    match result {
+        Ok(()) => std::ptr::null_mut(),
+        Err(error) => match env.new_string(error) {
+            Ok(value) => value.into_raw(),
+            Err(_) => {
+                let _ = env.throw_new("java/lang/IllegalStateException", "Could not start Starling setup");
+                std::ptr::null_mut()
+            }
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_pro_cslauncher_app_engine_StarlingNative_nativeSetupStage(
+    mut env: jni::JNIEnv, _class: jni::objects::JClass,
+) -> jni::sys::jstring {
+    env.new_string(sunrise_client::android::cs_setup_stage()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+}
+
 /// Where the native mod libraries for this game build are, in the app's own storage
 /// (`SUNRISE_PRIVATE`): `native-mods.json`, each mod's library, and each mod's package in
 /// `sunrise-native-mods/<id>/`, as the desktop keeps them beside its fixed executable.

@@ -41,6 +41,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Test CS components
         run: cargo test -p cs-brand -p cs-friends -p horizon-e4mc
+      - name: Test launcher-session ownership verification
+        run: cargo test -p starling-account launcher_session_requires_ownership_and_matching_profile
       - name: Save the resolved source lock for review
         uses: actions/upload-artifact@v4
         with:
