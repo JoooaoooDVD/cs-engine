@@ -86,3 +86,12 @@ game thread through Sunrise's normalized key/IME handlers. Queue overflow and
 buttons. CS commands, host polling, keyboard visibility and startup remain
 unimplemented; cross-device input, ordering relative to pointer events and
 Android lifecycle have not been tested. This is not a readiness signal.
+
+The restricted CS `cs_launch` intent is now read by the Android startup path,
+using the same parser tested by `tools/cs-launch-contract`. It requires the
+specific non-exported CS Starling activity, canonical isolated instance and
+private resource/session paths, current prepared resources and a supported
+argument subset. Invalid requests fail closed; session details are not logged.
+The existing CS launcher sends host-input and display/appearance overrides
+that this route still rejects. No Starling activity or installer is packaged in
+the launcher yet; this is an untested experimental startup path, not Play.

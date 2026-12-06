@@ -1401,6 +1401,74 @@ pub fn args() -> Vec<String> {
     ARGS.get().cloned().unwrap_or_default()
 }
 
+#[path = "cs_launch_contract.rs"]
+mod cs_launch_contract;
+
+/// Read the explicit intent, not a shared file or process argument. Failure is
+/// distinct from a missing extra: a failed read must not silently open another
+/// launcher or game. The activity must be non-exported in the CS APK.
+fn cs_launch_extra() -> Result<Option<String>, &'static str> {
+    with_activity(|env, activity| {
+        let intent = env.call_method(activity, "getIntent", "()Landroid/content/Intent;", &[])?.l()?;
+        if intent.is_null() { return Ok(None); }
+        let key = env.new_string("cs_launch")?;
+        let value = env.call_method(&intent, "getStringExtra", "(Ljava/lang/String;)Ljava/lang/String;", &[jni::objects::JValue::Object(&key)])?.l()?;
+        if value.is_null() { return Ok(None); }
+        let value = jni::objects::JString::from(value);
+        let text: String = env.get_string(&value)?.into();
+        Ok(Some(text))
+    }).ok_or("Cannot read CS launch intent")
+}
+
+fn cs_instances_root(private: &Path) -> Result<PathBuf, &'static str> {
+    let external = with_activity(|env, activity| {
+        let null = jni::objects::JObject::null();
+        let folder = env.call_method(activity, "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", &[jni::objects::JValue::Object(&null)])?.l()?;
+        if folder.is_null() { return Ok(None); }
+        let path = env.call_method(&folder, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?;
+        let path = jni::objects::JString::from(path);
+        let path: String = env.get_string(&path)?.into();
+        Ok(Some(PathBuf::from(path)))
+    }).ok_or("Cannot determine launcher storage")?;
+    Ok(external.unwrap_or_else(|| private.to_path_buf()).join("minecraft/instances"))
+}
+
+/// Do not accept host requests through Starling's upstream exported activity.
+/// Only the dedicated, non-exported launcher activity may send them.
+fn cs_activity_is_private() -> bool {
+    with_activity(|env, activity| {
+        let component = env.call_method(activity, "getComponentName", "()Landroid/content/ComponentName;", &[])?.l()?;
+        let class = env.call_method(&component, "getClassName", "()Ljava/lang/String;", &[])?.l()?;
+        let class = jni::objects::JString::from(class);
+        let class: String = env.get_string(&class)?.into();
+        if class != "pro.cslauncher.app.engine.StarlingGameActivity" { return Ok(false); }
+        let pm = env.call_method(activity, "getPackageManager", "()Landroid/content/pm/PackageManager;", &[])?.l()?;
+        let info = env.call_method(&pm, "getActivityInfo", "(Landroid/content/ComponentName;I)Landroid/content/pm/ActivityInfo;", &[jni::objects::JValue::Object(&component), jni::objects::JValue::Int(0)])?.l()?;
+        Ok(!env.get_field(&info, "exported", "Z")?.z()?)
+    }).unwrap_or(false)
+}
+
+/// Prepare the restricted experimental CS startup route. This is not used by
+/// the production launcher until its installer, lifecycle and host are ready.
+fn cs_launch_plan(private: &Path, json: &str) -> Result<(PathBuf, Vec<String>), &'static str> {
+    if !cs_activity_is_private() { return Err("CS host activity is not private"); }
+    if json.len() > 32 * 1024 { return Err("CS launch request too large"); }
+    let launch = cs_launch_contract::Launch::parse(json).map_err(|_| "Invalid CS launch request")?;
+    let engine_home = private.join("cs-starling");
+    launch.validate_storage(&engine_home, &cs_instances_root(private)?)?;
+    let args = launch.sunrise_arguments()?;
+    let kit = private.join("preparer/kit");
+    let resources = Path::new(&launch.resources);
+    let current = std::fs::read(resources.join(sunrise_prepare::STAMP)).ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|stamp| stamp["output_version"].as_u64())
+        == Some(u64::from(sunrise_prepare::OUTPUT_VERSION));
+    if !current || !sunrise_prepare::check(&kit, resources).is_ok_and(|missing| missing.is_empty()) {
+        return Err("Starling resources are not prepared for this build");
+    }
+    Ok((PathBuf::from(launch.game_home), args))
+}
+
 /// The game's command line and environment: `--resources` in the app's private files `private`,
 /// then `sunrise-args.txt` there (written over adb for tests), which may override it: one argument
 /// per line, or `NAME=value` for an environment variable (`SUNRISE_GPU_CULL=0`, `WGPU_BACKEND=...`).
@@ -1740,10 +1808,28 @@ pub fn main(
         .internal_data_path()
         .unwrap_or_else(|| PathBuf::from("/data/local/tmp/sunrise"));
     let _ = std::fs::create_dir_all(&private);
+    // JNI intent inspection requires APP. Set it once before selecting startup.
+    let _ = APP.set(app.clone());
+    let cs = match cs_launch_extra() {
+        Ok(Some(json)) => match cs_launch_plan(&private, &json) {
+            Ok(plan) => Some(plan),
+            Err(error) => {
+                logcat(log::Level::Error, &format!("CS launch refused: {error}"));
+                finish_and_exit()
+            }
+        },
+        Ok(None) => None,
+        Err(error) => {
+            logcat(log::Level::Error, &format!("CS launch refused: {error}"));
+            finish_and_exit()
+        }
+    };
+    let cs_host = cs.is_some();
     let mut notes = Vec::new();
-    let folder = game_folder(&private, &mut notes);
-    // Horizon Android's launcher, or the game in the instance it chose: one of them a process.
-    let chosen = crate::ha_launcher::start(&private, &folder);
+    // CS profiles do not run the bundled launcher, modify its config, or move
+    // files from a different engine. Normal Starling startup is unchanged.
+    let folder = if let Some((game, _)) = &cs { game.clone() } else { game_folder(&private, &mut notes) };
+    let chosen = if cs_host { crate::ha_launcher::Start::Game(folder.clone()) } else { crate::ha_launcher::start(&private, &folder) };
     let home = match &chosen {
         crate::ha_launcher::Start::Game(instance) => instance.clone(),
         crate::ha_launcher::Start::Launcher => folder.clone(),
@@ -1761,8 +1847,10 @@ pub fn main(
     }
     // Starling: what an earlier Starling (on Horizon) kept under Horizon's names, before anything
     // reads the settings: the test arguments next, then the launcher's or the game's own.
-    let adopted = [adopt_horizon_names(&home), adopt_horizon_names(&private)].concat();
-    let (args, env) = command_line(&private);
+    let adopted = if cs_host { Vec::new() } else { [adopt_horizon_names(&home), adopt_horizon_names(&private)].concat() };
+    // Never merge arbitrary sunrise-args.txt or environment overrides into a
+    // CS request: it can otherwise override the validated profile and session.
+    let (args, env) = match cs { Some((_, args)) => (args, Vec::new()), None => command_line(&private) };
     // SAFETY: no other thread of ours runs yet; the game reads these from its threads afterwards.
     unsafe {
         std::env::set_var("SUNRISE_HOME", &home);
@@ -1817,7 +1905,6 @@ pub fn main(
     });
     sunrise_protocol::set_name_servers(dns_servers);
     let _ = ARGS.set(args.clone());
-    let _ = APP.set(app);
     // Starling: before the settings or the launcher read their start markers.
     let _ = sunrise_client::graphics::EXIT_AFTER.set(exit_after);
     if !in_game {
@@ -1835,7 +1922,7 @@ pub fn main(
         crate::ha_launcher::run(android_app(), folder);
         finish_and_exit()
     }
-    crate::ha_launcher::game_started(&folder);
+    if !cs_host { crate::ha_launcher::game_started(&folder); }
     if let Err(error) =
         crate::diagnostics::initialize(&private, serde_json::json!({"abi":std::env::consts::ARCH}))
     {
@@ -1854,18 +1941,22 @@ pub fn main(
                 log::log!(*level, "{message}");
             }
         }
-        log::info!(
-            "Sunrise: Android, game folder {}, private files {}, arguments {args:?}, environment {env:?}",
-            home.display(),
-            private.display()
-        );
+        if cs_host {
+            // Never log the account, session path or intent contents.
+            log::info!("Starling: experimental CS launcher startup");
+        } else {
+            log::info!(
+                "Sunrise: Android, game folder {}, private files {}, arguments {args:?}, environment {env:?}",
+                home.display(), private.display()
+            );
+        }
         for note in notes {
             log::info!("{note}");
         }
         // Read from the APK's assets, which the app above opens.
         crate::preparer::put_shader_pack(&home);
         // The saved Microsoft sign-in renews while the game loads.
-        crate::accounts::resume();
+        if !cs_host { crate::accounts::resume(); }
         winit::platform::android::set_input_hook(input::hook);
     });
     // The engine's seal, the mods' instrumentation and platform socket, before anything registers.
