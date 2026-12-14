@@ -103,6 +103,8 @@ jobs:
           cargo test -p horizon-mods --features sunrise-registry --lib smod_inspect::tests
           cargo test -p horizon-client --no-default-features --lib perf_overlay::tests
           cargo test -p horizon-client --no-default-features --lib title::classic_tests::host_keyboard_text_reaches_the_server_address_field
+          cargo test -p horizon-client --no-default-features --lib cs_friends_screen::tests::every_page_keeps_the_tab_bar_and_done
+          cargo test -p horizon-client --no-default-features --lib cs_friends_screen::tests::fit_cuts_text_to_width_with_one_ellipsis
           cargo test -p horizon-client-render --lib title_edition
           cargo test -p horizon-client-render --lib crash
           cargo test -p horizon-client-render --lib skins::

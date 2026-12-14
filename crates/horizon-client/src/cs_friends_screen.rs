@@ -671,15 +671,21 @@ fn fit(atlas: &HudAtlas, text: &str, width: f32) -> String {
     if HudBatch::text_width(atlas, text) <= width {
         return text.to_owned();
     }
+    // One buffer, reused: probe `out + c + '…'` in place instead of allocating
+    // a fresh String per character (this runs for every row, every frame).
     let mut out = String::new();
     for c in text.chars() {
-        let next = format!("{out}{c}…");
-        if HudBatch::text_width(atlas, &next) > width {
+        out.push(c);
+        out.push('…');
+        let too_wide = HudBatch::text_width(atlas, &out) > width;
+        out.pop();
+        if too_wide {
+            out.pop();
             break;
         }
-        out.push(c);
     }
-    format!("{out}…")
+    out.push('…');
+    out
 }
 
 fn status_text(f: &Friend) -> (&'static str, u32) {
@@ -757,8 +763,35 @@ fn layout(atlas: &HudAtlas, (w, h): (f32, f32), ui: &Ui, view: &View) -> Layout 
             60.0
         }
         _ => {
-            // A page of its own: back to Friends on the left.
-            l.button(10.0, 8.0, 60.0, "‹ Friends", Action::Tab(Tab::Friends), true);
+            // Every page keeps the full tab bar (the Friends page keeps its own
+            // big page buttons too), so any page is one tap away from any other;
+            // a dot under the bar marks the page you are on.
+            let unread: usize = view.unread.iter().map(|(_, n)| n).sum();
+            let pages = [
+                (Tab::Friends, "Friends".to_owned()),
+                (
+                    Tab::Chat,
+                    if unread > 0 { format!("Chat ({unread})") } else { "Chat".to_owned() },
+                ),
+                (Tab::Host, "Host".to_owned()),
+                (
+                    Tab::Voice,
+                    if view.voice.talking || view.voice.players.iter().any(|p| p.2) {
+                        "Voice ●".to_owned()
+                    } else {
+                        "Voice".to_owned()
+                    },
+                ),
+            ];
+            let bw = ((width - 12.0) / 4.0).floor();
+            for (i, (tab, label)) in pages.into_iter().enumerate() {
+                let x = left + i as f32 * (bw + 4.0);
+                let current = tab == ui.tab;
+                l.button(x, 8.0, bw, label, Action::Tab(tab), true);
+                if current {
+                    l.mark(Mark::Dot { x: x + bw / 2.0, y: 30.0, color: accent() });
+                }
+            }
             l.step();
             34.0
         }
@@ -2010,6 +2043,53 @@ mod tests {
         ui.inviting = true;
         let l = layout(&atlas, size, &ui, &view);
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceInvite("Bob".into())));
+    }
+
+    #[test]
+    fn every_page_keeps_the_tab_bar_and_done() {
+        let atlas = atlas();
+        let size = (427.0, 240.0);
+        let view = View { connected: true, me_code: "CS-ABCDEF".into(), ..View::default() };
+        // Sub-pages carry all four tabs; the Friends page keeps its three big
+        // page buttons. Done is on every page, and every tab is clickable.
+        for tab in [Tab::Chat, Tab::Host, Tab::Voice] {
+            let mut ui = Ui::default();
+            ui.go(tab);
+            let l = layout(&atlas, size, &ui, &view);
+            for target in [Tab::Friends, Tab::Chat, Tab::Host, Tab::Voice] {
+                let b = l
+                    .buttons
+                    .iter()
+                    .find(|b| b.action == Action::Tab(target))
+                    .unwrap_or_else(|| panic!("{tab:?} page lacks the {target:?} tab"));
+                assert!(b.y < 34.0, "the tab bar sits above the page content");
+                assert_eq!(
+                    press(&atlas, size, (b.x + 1.0, b.y + 1.0), &ui, &view),
+                    Some(Action::Tab(target))
+                );
+            }
+            assert!(l.buttons.iter().any(|b| b.action == Action::Done));
+        }
+        let ui = Ui::default();
+        let l = layout(&atlas, size, &ui, &view);
+        for target in [Tab::Chat, Tab::Host, Tab::Voice] {
+            assert!(l.buttons.iter().any(|b| b.action == Action::Tab(target)));
+        }
+    }
+
+    #[test]
+    fn fit_cuts_text_to_width_with_one_ellipsis() {
+        let atlas = atlas();
+        let text = "a very long friend name indeed";
+        assert_eq!(fit(&atlas, "short", 500.0), "short");
+        let full = HudBatch::text_width(&atlas, text);
+        let cut = fit(&atlas, text, full / 2.0);
+        assert!(cut.ends_with('…'));
+        assert_eq!(cut.matches('…').count(), 1);
+        assert!(text.starts_with(cut.trim_end_matches('…')));
+        assert!(HudBatch::text_width(&atlas, &cut) <= full / 2.0);
+        // No room at all: just the ellipsis, same as before the optimization.
+        assert_eq!(fit(&atlas, text, 0.0), "…");
     }
 
     #[test]
