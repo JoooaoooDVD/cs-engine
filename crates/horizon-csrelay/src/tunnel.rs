@@ -641,6 +641,10 @@ impl Tunnel {
         self.shared.inner.lock().unwrap().policy = policy;
     }
 
+    pub fn policy(&self) -> w::Policy {
+        self.shared.inner.lock().unwrap().policy.clone()
+    }
+
     /// The custom MOTD spliced into status answers (empty: the world's own).
     pub fn set_motd(&self, motd: &str) {
         self.shared.inner.lock().unwrap().motd = motd.chars().take(511).collect();

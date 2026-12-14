@@ -181,6 +181,11 @@ jobs:
           cp "$E4MC" "out/${{ matrix.abi }}/libcs_e4mc.so"
           "$NDK/llvm-strip" --strip-unneeded "out/${{ matrix.abi }}/libcs_e4mc.so"
           "$NDK/llvm-nm" -D "out/${{ matrix.abi }}/libcs_e4mc.so" | grep -q "Java_com_craftstudio_cslauncher_e4mc_E4mcNative_nativeStart" || { echo "::error::cs_e4mc symbols missing"; exit 1; }
+          RELAY=".local/ci-target/${{ matrix.target }}/$PROFILE/libcsrelay.so"
+          test -f "$RELAY"
+          cp "$RELAY" "out/${{ matrix.abi }}/libcsrelay.so"
+          "$NDK/llvm-strip" --strip-unneeded "out/${{ matrix.abi }}/libcsrelay.so"
+          "$NDK/llvm-nm" -D "out/${{ matrix.abi }}/libcsrelay.so" | grep -q "Java_com_craftstudio_cslauncher_e4mc_CsRelayNative_nativeStart" || { echo "::error::csrelay symbols missing"; exit 1; }
           cp cs-native-mods.json "out/${{ matrix.abi }}/" 2>/dev/null || true
           ls -l "out/${{ matrix.abi }}" symbols
       # No Actions artifacts: they count against the account's 500 MB storage quota and GitHub
@@ -209,6 +214,7 @@ jobs:
           set -e
           cp "out/${{ matrix.abi }}/libcs_engine.so" "release/libcs_engine-${{ matrix.abi }}.so"
           cp "out/${{ matrix.abi }}/libcs_e4mc.so" "release/libcs_e4mc-${{ matrix.abi }}.so"
+          cp "out/${{ matrix.abi }}/libcsrelay.so" "release/libcsrelay-${{ matrix.abi }}.so"
           cp symbols/*.debug release/
           cp cs-native-mods.json release/ 2>/dev/null || true
           VERSION=$(grep -oP "versionName '\K[^']+" packaging/android/build.gradle | head -1)
@@ -245,6 +251,6 @@ jobs:
           prerelease: true
           body: |
             CS Engine ${{ env.CS_ENGINE_VERSION }} (Powered by Craft Studio) for CS Launcher Plus, built from `${{ github.sha }}`.
-            Files: `libcs_engine-<abi>.so` (stripped), `*.debug` symbols, `engine-data.zip`, `cs-native-mods.json`, notices, `BUILD.json`, `SHA256SUMS.txt`.
+            Files: `libcs_engine-<abi>.so` (stripped), `libcs_e4mc-<abi>.so`, `libcsrelay-<abi>.so` (CS Relay tunnel, the e4mc alternative), `*.debug` symbols, `engine-data.zip`, `cs-native-mods.json`, notices, `BUILD.json`, `SHA256SUMS.txt`.
             Built on Horizon Android (https://github.com/Vasysik/horizon-android, MIT). Minecraft resources are downloaded on the device from official sources only.
           files: release/*

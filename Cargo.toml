@@ -3,6 +3,7 @@ exclude = ["launcher", "crates/horizon-telemetry-server", "crates/horizon-mod-re
 members = [
     "crates/cs-brand",
     "crates/cs-e4mc-android",
+    "crates/cs-relay-android",
     "crates/horizon-android",
     "crates/horizon-core",
     "crates/horizon-dualsense",
