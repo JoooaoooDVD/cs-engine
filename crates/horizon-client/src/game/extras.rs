@@ -272,6 +272,7 @@ impl Game<'_> {
         }
         self.draw_cs_hud(batch, &mut corners);
         self.draw_cs_voice_hud(batch, &mut corners);
+        self.draw_cs_mic_button(batch);
         if mod_panels {
             self.draw_mod_panels(batch, &mut corners);
         }

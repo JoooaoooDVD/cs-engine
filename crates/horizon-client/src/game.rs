@@ -15891,6 +15891,16 @@ impl ApplicationHandler for Game<'_> {
                 } if self.cs_invite_banner_hovered() => {
                     self.cs_invite_banner_click();
                 }
+                // The floating mic button: tap to mute (open mic) or hold to
+                // talk (push to talk), ahead of the world's own clicks. A
+                // release anywhere ends the hold, even off the button.
+                WindowEvent::MouseInput { state, button, .. }
+                    if button == MouseButton::Left
+                        && (self.cs_voice.ptt_touch
+                            || (self.cs_mic_button_visible() && self.cs_mic_button_hovered())) =>
+                {
+                    self.cs_mic_button_input(state == ElementState::Pressed);
+                }
                 WindowEvent::MouseInput { state, button, .. } if self.code_of_conduct.is_some() => {
                     if state == ElementState::Pressed && button == MouseButton::Left {
                         self.code_of_conduct_click()?;

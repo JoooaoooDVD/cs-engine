@@ -72,6 +72,18 @@ pub const GROUP_NAME_MAX: usize = 24;
 pub const PTT_KEY: KeyCode = KeyCode::KeyB;
 /// The voice menu (groups, mute) is this key's mapping, `key.cs_voice_menu`.
 pub const MENU_KEY: KeyCode = KeyCode::KeyV;
+
+/// The floating mic button: right edge, upper third — clear of the
+/// launcher's thumb clusters (bottom corners), the minimap and status
+/// effects (top right) and the performance overlay. `[x, y, w, h]`, GUI px.
+fn mic_button(w: f32, h: f32) -> [f32; 4] {
+    [(w - 28.0).floor(), (h * 0.35).floor(), 22.0, 22.0]
+}
+
+/// Push-to-talk decision: either hold source talks, the mute tap beats both.
+fn ptt_held(key: bool, touch: bool, muted: bool) -> bool {
+    !muted && (key || touch)
+}
 /// A speaker's icon over their name tag lingers this long after their last
 /// frame, fading, so it doesn't flicker between words.
 const ICON_LINGER: Duration = Duration::from_millis(450);
@@ -146,6 +158,11 @@ pub struct CsVoice {
     seq: u16,
     /// The player is sending right now.
     pub talking: bool,
+    /// The floating mic button: muted in both modes until tapped again
+    /// (this session only — it is not a settings change).
+    pub mic_muted: bool,
+    /// The floating mic button held down in push-to-talk mode.
+    pub ptt_touch: bool,
     /// Open mic: when the voice was last loud enough.
     last_loud: Option<Instant>,
     /// The microphone's level (0 to 1) for the meter.
@@ -188,6 +205,8 @@ impl Default for CsVoice {
             pending: Vec::new(),
             seq: 0,
             talking: false,
+            mic_muted: false,
+            ptt_touch: false,
             last_loud: None,
             level: 0.0,
             heard: HashMap::new(),
@@ -381,10 +400,18 @@ impl Game<'_> {
     }
     /// Whether the player means to send right now.
     fn cs_voice_wants_to_send(&mut self, peak: f32) -> bool {
+        if self.cs_voice.mic_muted {
+            return false;
+        }
         if self.cs_voice.settings.ptt {
             // Push to talk: the key (or the CS control button bound to it),
-            // while the game has the keys (not typing in chat).
-            let held = self.keys.contains(&PTT_KEY);
+            // or the floating mic button held down, while the game has the
+            // keys (not typing in chat).
+            let held = ptt_held(
+                self.keys.contains(&PTT_KEY),
+                self.cs_voice.ptt_touch,
+                self.cs_voice.mic_muted,
+            );
             return held && matches!(self.screen, Screen::Playing | Screen::Friends | Screen::Paused);
         }
         let now = Instant::now();
@@ -1084,6 +1111,95 @@ impl Game<'_> {
 
     /// The HUD: who is speaking (top left, under the CS HUD modules), and the
     /// player's own microphone while talking.
+    /// The floating mic button exists only in a world with voice on and a
+    /// CS-voice server, while actually playing.
+    pub(super) fn cs_mic_button_visible(&self) -> bool {
+        self.title.is_none()
+            && self.screen == Screen::Playing
+            && self.cs_voice.settings.enabled
+            && self
+                .remote
+                .as_ref()
+                .is_some_and(|r| r.joined && r.mod_net)
+    }
+
+    pub(super) fn cs_mic_button_hovered(&self) -> bool {
+        let (w, h) = self.gui_size();
+        let [x, y, bw, bh] = mic_button(w, h);
+        self.cursor.0 >= x && self.cursor.0 <= x + bw && self.cursor.1 >= y && self.cursor.1 <= y + bh
+    }
+
+    /// Tap (open mic): mute/unmute for this session. Hold (push to talk):
+    /// the same transmit gate as the B key, for as long as the finger rests.
+    pub(super) fn cs_mic_button_input(&mut self, pressed: bool) {
+        if self.cs_voice.settings.ptt {
+            self.cs_voice.ptt_touch = pressed;
+        } else if pressed {
+            self.cs_voice.mic_muted = !self.cs_voice.mic_muted;
+            if self.cs_voice.mic_muted {
+                self.cs_voice.talking = false;
+            }
+            self.audio.play_button_click();
+        }
+    }
+
+    /// The floating mic button itself: a mic glyph on a state-colored tile —
+    /// red slashed while muted, green with a live level ring while sending.
+    pub(super) fn draw_cs_mic_button(&mut self, batch: &mut HudBatch) {
+        if !self.cs_mic_button_visible() {
+            return;
+        }
+        let [x, y, w, h] = mic_button(batch.width, batch.height);
+        let rgba = horizon_client::hud::rgba;
+        let v = &self.cs_voice;
+        let bg = if v.mic_muted {
+            rgba(120, 30, 30, 200)
+        } else if v.talking {
+            rgba(30, 110, 40, 210)
+        } else {
+            rgba(0, 0, 0, 160)
+        };
+        batch.fill(&self.gui.atlas, x, y, w, h, bg);
+        if v.talking {
+            let ring = rgba(110, 220, 120, (90.0 + v.level_smooth * 165.0) as u8);
+            batch.fill(&self.gui.atlas, x - 1.0, y - 1.0, w + 2.0, 1.0, ring);
+            batch.fill(&self.gui.atlas, x - 1.0, y + h, w + 2.0, 1.0, ring);
+            batch.fill(&self.gui.atlas, x - 1.0, y, 1.0, h, ring);
+            batch.fill(&self.gui.atlas, x + w, y, 1.0, h, ring);
+        }
+        // The mic glyph: capsule, cradle, stem, base.
+        let ink = if v.mic_muted { rgba(255, 120, 120, 255) } else { rgba(255, 255, 255, 235) };
+        let cx = x + w / 2.0;
+        batch.fill(&self.gui.atlas, cx - 2.0, y + 4.0, 4.0, 8.0, ink);
+        batch.fill(&self.gui.atlas, cx - 4.0, y + 9.0, 1.0, 4.0, ink);
+        batch.fill(&self.gui.atlas, cx + 3.0, y + 9.0, 1.0, 4.0, ink);
+        batch.fill(&self.gui.atlas, cx - 4.0, y + 13.0, 8.0, 1.0, ink);
+        batch.fill(&self.gui.atlas, cx - 0.5, y + 14.0, 1.0, 3.0, ink);
+        batch.fill(&self.gui.atlas, cx - 3.0, y + 17.0, 6.0, 1.0, ink);
+        if v.mic_muted {
+            for i in 0..7 {
+                batch.fill(
+                    &self.gui.atlas,
+                    x + 4.0 + i as f32 * 2.0,
+                    y + 16.0 - i as f32 * 2.0,
+                    2.0,
+                    2.0,
+                    rgba(255, 80, 80, 255),
+                );
+            }
+        }
+        if v.settings.ptt {
+            batch.text_styled(
+                &self.gui.atlas,
+                &horizon_client::text::Text::literal("PTT"),
+                x + 3.0,
+                y + h + 2.0,
+                if v.ptt_touch { rgba(110, 220, 120, 255) } else { rgba(220, 220, 220, 200) },
+                true,
+            );
+        }
+    }
+
     pub(super) fn draw_cs_voice_hud(&mut self, batch: &mut HudBatch, corners: &mut Corners) {
         if !self.cs_voice.settings.enabled || self.title.is_some() || self.screen != Screen::Playing {
             return;
@@ -1137,6 +1253,28 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_floating_mic_holds_talk_and_mute_beats_both_holds() {
+        assert!(ptt_held(true, false, false));
+        assert!(ptt_held(false, true, false));
+        assert!(ptt_held(true, true, false));
+        assert!(!ptt_held(false, false, false));
+        assert!(!ptt_held(true, false, true));
+        assert!(!ptt_held(false, true, true));
+    }
+
+    #[test]
+    fn the_floating_mic_button_stays_clear_of_thumbs_and_overlays() {
+        for (w, h) in [(320.0, 240.0), (427.0, 240.0), (854.0, 480.0)] {
+            let [x, y, bw, bh] = mic_button(w, h);
+            assert!(x >= 0.0 && x + bw <= w, "off screen horizontally");
+            assert!(y + bh <= h, "off screen vertically");
+            // Below the minimap/effects band, above the thumb clusters.
+            assert!(y >= 66.0, "over the top-right overlays");
+            assert!(y + bh <= h - 60.0, "over the bottom controls");
+        }
+    }
 
     #[test]
     fn the_roster_round_trips_and_group_names_are_cleaned() {
