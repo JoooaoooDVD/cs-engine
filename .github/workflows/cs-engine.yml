@@ -105,6 +105,7 @@ jobs:
           cargo test -p horizon-client --no-default-features --lib title::classic_tests::host_keyboard_text_reaches_the_server_address_field
           cargo test -p horizon-client --no-default-features --lib cs_friends_screen::tests
           cargo test -p horizon-csrelay
+          cargo test -p horizon-client --no-default-features --lib game::screens::tests
           cargo test -p horizon-client-render --lib title_edition
           cargo test -p horizon-client-render --lib crash
           cargo test -p horizon-client-render --lib skins::

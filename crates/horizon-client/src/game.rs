@@ -2474,6 +2474,8 @@ struct Game<'a> {
     debug_options: Option<debug_options::DebugOptionsUi>,
     /// PauseScreen.showPauseMenu (false after F3+Escape).
     pause_menu: bool,
+    /// The pause menu's one-tap performance boost (MaxFps + snapshot restore).
+    boost_mode: horizon_client::graphics::BoostMode,
     /// MultiPlayerGameMode.previousLocalPlayerMode (F3+N goes back to it).
     previous_mode: Option<horizon_client::command::args::GameMode>,
     gamemode_switcher: Option<horizon_client::game_mode_switcher::GameModeSwitcher>,
@@ -17248,6 +17250,7 @@ impl<'a> Game<'a> {
             ),
             debug_options: None,
             pause_menu: true,
+            boost_mode: Default::default(),
             previous_mode: None,
             gamemode_switcher: None,
             clipboard: Default::default(),

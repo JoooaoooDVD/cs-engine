@@ -87,9 +87,12 @@ fn pause_buttons(
             2,
             true,
         ),
-        // CS Engine: the HUD Editor and a save-and-exit to the launcher.
-        (x0 + 4.0, y0 + 170.0 + down, 98.0, "cs.menu.hud_editor", 20, true),
-        (x0 + 110.0, y0 + 170.0 + down, 98.0, "cs.menu.exit", 21, true),
+        // CS Engine: the HUD Editor, a save-and-exit to the launcher, and the
+        // one-tap performance boost (its label carries the live ON/OFF state).
+        // Three columns on the CS row keep the menu inside a 240px screen.
+        (x0 + 4.0, y0 + 170.0 + down, 64.0, "cs.menu.hud_editor", 20, true),
+        (x0 + 72.0, y0 + 170.0 + down, 64.0, "cs.menu.exit", 21, true),
+        (x0 + 140.0, y0 + 170.0 + down, 68.0, "cs.menu.boost", 22, true),
     ]);
     v
 }
@@ -189,6 +192,17 @@ impl Game<'_> {
         let mut tooltip = None;
         for (x, y, bw, key, id, active) in pause_buttons(w, h, self.external_server(), links) {
             let hover = active && ui::hovered(self.cursor, x, y, bw, 20.0);
+            // The boost button's label carries its live state, and it stays
+            // highlighted while the boost is on.
+            let boosted = id == 22 && self.boost_mode.active();
+            let label = if id == 22 {
+                Text::translate(
+                    if boosted { "cs.menu.boost.on" } else { "cs.menu.boost.off" },
+                    &[],
+                )
+            } else {
+                Text::translate(key, &[])
+            };
             ui::button(
                 batch,
                 atlas,
@@ -196,9 +210,9 @@ impl Game<'_> {
                 y,
                 bw,
                 20.0,
-                &Text::translate(key, &[]),
+                &label,
                 active,
-                hover,
+                hover || boosted,
             );
             // PauseScreen's customAdditions button: CUSTOM_OPTIONS_TOOLTIP.
             if id == 11 && hover {
@@ -251,6 +265,18 @@ impl Game<'_> {
             ui::tooltip(batch, atlas, &lines, self.cursor);
         }
     }
+    /// The pause menu's one-tap performance boost. Switching on leaves the
+    /// player's settings file untouched (the snapshot lives in memory, so a
+    /// crash while boosted cannot lose the original settings); switching off
+    /// restores them exactly and saves.
+    pub(super) fn toggle_boost_mode(&mut self) {
+        self.boost_mode.toggle(&mut self.settings);
+        if !self.boost_mode.active() {
+            self.settings.save(&Self::options_path());
+        }
+        self.apply_settings();
+    }
+
     pub(super) fn pause_click(&mut self) -> Result<()> {
         let (w, h) = {
             let size = self
@@ -300,6 +326,7 @@ impl Game<'_> {
             Some(2) => self.close_world()?,
             Some(20) => self.open_cs_hud_edit(true),
             Some(21) => self.begin_closing_save(true)?,
+            Some(22) => self.toggle_boost_mode(),
             _ => {}
         }
         if hit.is_some() {
@@ -571,6 +598,22 @@ mod tests {
             assert_eq!(quit.3, label);
             assert!(quit.5);
             assert!(buttons.iter().any(|b| b.4 == 9 && b.5));
+        }
+    }
+
+    #[test]
+    fn the_boost_button_shares_the_cs_row_and_fits_small_screens() {
+        for links in [false, true] {
+            let buttons = pause_buttons(320.0, 240.0, false, links);
+            let boost = buttons.iter().find(|b| b.4 == 22).expect("boost button");
+            assert!(boost.5);
+            // Same row as the HUD Editor and Exit, no overlap, on screen.
+            let hud = buttons.iter().find(|b| b.4 == 20).unwrap();
+            let exit = buttons.iter().find(|b| b.4 == 21).unwrap();
+            assert_eq!(boost.1, hud.1);
+            assert!(hud.0 + hud.2 <= exit.0 && exit.0 + exit.2 <= boost.0);
+            assert!(boost.1 + 20.0 <= 240.0, "boost row below the screen");
+            assert!(boost.0 + boost.2 <= 320.0);
         }
     }
 

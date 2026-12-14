@@ -685,9 +685,75 @@ pub fn apply_preset_for_platform(preset: Preset, s: &mut crate::settings::Settin
     }
 }
 
+/// One-tap performance boost (the pause menu's Boost button): ON snapshots the whole
+/// settings and applies MaxFps for this platform; OFF restores the snapshot
+/// exactly — every field, including ones a preset doesn't touch. The snapshot
+/// lives in memory only: the boosted values are never persisted as the
+/// player's own, so a crash while boosted still leaves options.txt untouched.
+#[derive(Default)]
+pub struct BoostMode {
+    saved: Option<Box<crate::settings::Settings>>,
+}
+
+impl BoostMode {
+    pub fn active(&self) -> bool {
+        self.saved.is_some()
+    }
+
+    /// Toggle the boost on `settings`; the caller re-applies them to the
+    /// renderer (and saves only when switching back off).
+    pub fn toggle(&mut self, settings: &mut crate::settings::Settings) {
+        if let Some(saved) = self.saved.take() {
+            *settings = *saved;
+        } else {
+            self.saved = Some(Box::new(settings.clone()));
+            apply_preset(Preset::MaxFps, settings);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_mode_boosts_then_restores_the_settings_exactly() {
+        let mut s = crate::settings::Settings::default();
+        s.render_distance = 16;
+        s.simulation_distance = 12;
+        s.horizon.resolution_scale = 100;
+        s.horizon.overlay = Overlay::Graph;
+        s.horizon.fxaa = true;
+        let before = s.clone();
+        let mut mode = BoostMode::default();
+        assert!(!mode.active());
+        mode.toggle(&mut s);
+        assert!(mode.active());
+        assert_eq!(s.horizon.preset, Preset::MaxFps);
+        assert_eq!(s.render_distance, 4);
+        // The player's display choices ride along untouched, like the profiles.
+        assert_eq!(s.horizon.overlay, Overlay::Graph);
+        mode.toggle(&mut s);
+        assert!(!mode.active());
+        // Every field a preset touches is back, and the whole horizon block
+        // compares equal (Graphics: PartialEq).
+        assert_eq!(s.horizon, before.horizon);
+        assert_eq!(s.render_distance, before.render_distance);
+        assert_eq!(s.simulation_distance, before.simulation_distance);
+        assert_eq!(s.clouds, before.clouds);
+        assert_eq!(s.particles, before.particles);
+        assert_eq!(s.entity_shadows, before.entity_shadows);
+        assert_eq!(s.biome_blend, before.biome_blend);
+        assert_eq!(s.mipmap_levels, before.mipmap_levels);
+        assert_eq!(s.entity_distance, before.entity_distance);
+        assert_eq!(s.cutout_leaves, before.cutout_leaves);
+        assert_eq!(s.weather_radius, before.weather_radius);
+        assert_eq!(s.graphics_preset, before.graphics_preset);
+        // Toggling twice more is the same round trip.
+        mode.toggle(&mut s);
+        mode.toggle(&mut s);
+        assert_eq!(s.horizon, before.horizon);
+    }
 
     #[test]
     fn android_profiles_are_explicit_and_preserve_display_preferences() {
