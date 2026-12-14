@@ -1898,6 +1898,10 @@ struct Game<'a> {
     /// The launcher's control editor is open (`cs:blur`): the pause menu shows no buttons.
     cs_host_blur: bool,
     cs_host_paused: bool,
+    /// An on-screen/host keyboard Enter asked a title screen to confirm (join the typed
+    /// server address, create the world, rename). `pad_osk_output` has no event loop, so it
+    /// sets this and `about_to_wait` runs `confirm_key` + `title_action` once, like a real Enter.
+    pending_title_confirm: bool,
     /// A server's Code of Conduct to accept (game/code_of_conduct.rs).
     code_of_conduct: Option<code_of_conduct::Prompt>,
     dialogs: dialogs::DialogState,
@@ -15953,6 +15957,20 @@ impl ApplicationHandler for Game<'_> {
                         self.audio.play_button_click();
                     }
                     self.title_action(event_loop, action)?;
+                    // CS host: the engine's own touch path is disabled, so a click only
+                    // focuses the field, as on desktop. Request the host's soft keyboard for
+                    // a focused text field (server address/name, world name, seed, search,
+                    // friend code); clicking a button or leaving the screen releases it.
+                    #[cfg(target_os = "android")]
+                    if horizon_client::android_runtime::host_mode() {
+                        let field = self.title.as_mut().and_then(|t| {
+                            t.focused_field().map(|(_, value, _)| value.to_owned())
+                        });
+                        match field {
+                            Some(value) => crate::platform::show(&value),
+                            None => crate::platform::hide(),
+                        }
+                    }
                 }
                 WindowEvent::MouseInput { .. } if self.title.is_some() => {}
                 WindowEvent::MouseInput { state, button, .. } if self.book.is_some() => {
@@ -16677,6 +16695,21 @@ impl ApplicationHandler for Game<'_> {
         self.android_host_input(event_loop);
         #[cfg(target_os = "android")]
         self.android_poll_keyboard();
+        // An on-screen/host keyboard Enter confirmed a title screen (see `pad_osk_output`):
+        // run it with the event loop, exactly as a typed Enter key does.
+        if self.pending_title_confirm {
+            self.pending_title_confirm = false;
+            if self.title.is_some() {
+                let action = self
+                    .title
+                    .as_mut()
+                    .map_or(Action::None, |t| t.confirm_key());
+                self.save_title_options();
+                if let Err(error) = self.title_action(event_loop, action) {
+                    log::warn!("Title confirm: {error}");
+                }
+            }
+        }
         #[cfg(target_os = "android")]
         if let Some(renderer) = &mut self.renderer {
             renderer.set_detailed_gpu_timing(
@@ -16842,6 +16875,7 @@ impl<'a> Game<'a> {
             cs_hud_inset: (0.0, 0.0, 0.0, 0.0),
             cs_host_blur: false,
             cs_host_paused: false,
+            pending_title_confirm: false,
             code_of_conduct: None,
             dialogs: Default::default(),
             integrated_starting: None,

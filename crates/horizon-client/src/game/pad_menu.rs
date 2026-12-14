@@ -1019,9 +1019,11 @@ impl Game<'_> {
         } else if self.title.is_some() {
             match key {
                 Some(KeyCode::Enter) => {
-                    if let Some(t) = self.title.as_mut() {
-                        t.confirm_edit();
-                    }
+                    // Confirm like a real Enter key: join the typed server address
+                    // (Direct Connection), create the world, rename, join the selected
+                    // world. `confirm_key` returns the action; `about_to_wait` runs it
+                    // with the event loop (this keyboard route has none).
+                    self.pending_title_confirm = true;
                 }
                 Some(KeyCode::Backspace) => self.title_edit(None, true),
                 _ => self.title_edit(text, false),

@@ -3626,6 +3626,48 @@ mod classic_tests {
     }
 
     #[test]
+    fn host_keyboard_text_reaches_the_server_address_field() {
+        // The CS host keyboard types through `type_text` (the OSK / host-text route). The
+        // Direct Connection address and the Add Server boxes must take it, and Enter must
+        // join the typed address (`confirm_key`, not only the world-rename `confirm_edit`).
+        let mut title = Title::new(
+            PathBuf::new(),
+            Path::new("/nonexistent/horizon-test-resources"),
+        );
+        title.mode = Mode::Multiplayer(crate::multiplayer::Screen::Direct {
+            address: String::new(),
+        });
+        assert!(title.focused_field().is_some());
+        title.type_text("play.example.net:25566");
+        assert_eq!(
+            title.focused_field().map(|(_, value, _)| value.clone()),
+            Some("play.example.net:25566".to_owned())
+        );
+        assert!(matches!(
+            title.confirm_key(),
+            Action::Connect { address, lan: false } if address == "play.example.net:25566"
+        ));
+
+        // Add Server: the address box (focus 1) takes text; Tab moves to the name box.
+        title.mode = Mode::Multiplayer(crate::multiplayer::Screen::Edit {
+            index: None,
+            name: String::new(),
+            address: String::new(),
+            focus: 1,
+            packs: None,
+        });
+        title.type_text("mc.hypixel.net");
+        title.tab();
+        title.type_text("Hypixel");
+        let Mode::Multiplayer(crate::multiplayer::Screen::Edit { name, address, .. }) = &title.mode
+        else {
+            panic!("expected the edit server screen");
+        };
+        assert_eq!(address, "mc.hypixel.net");
+        assert_eq!(name, "Hypixel");
+    }
+
+    #[test]
     fn the_bottom_text_button_opens_the_credits() {
         // TitleScreen.init's PlainTextButton: a press inside its drawn rect.
         let mut title = Title::new(

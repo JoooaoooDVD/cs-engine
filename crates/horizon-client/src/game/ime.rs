@@ -54,6 +54,12 @@ impl Game<'_> {
             // the focused field only while one exists, soft keyboard open or not.
             let focused = self.text_field_focused();
             horizon_client::android_runtime::host_set_text_field(focused);
+            // Release a stale soft-keyboard request once no field is focused, so the next
+            // field tap re-opens it: the host opens its keyboard on a false→true change of
+            // the request, and a request left set would keep it from re-opening.
+            if !focused && horizon_client::android_runtime::host_mode() {
+                horizon_client::android_runtime::host_set_keyboard(false);
+            }
         }
         #[cfg(not(target_os = "android"))]
         let want = self.text_field_focused();
