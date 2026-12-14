@@ -811,7 +811,11 @@ fn layout(atlas: &HudAtlas, (w, h): (f32, f32), ui: &Ui, view: &View) -> Layout 
             let content = host_page(atlas, &mut l, &frame, ui, view);
             l.scroll_page(mark, top, bottom, content, ui.page_scroll);
         }
-        Tab::Voice => voice_page(atlas, &mut l, &frame, ui, view),
+        Tab::Voice => {
+            let mark = l.page_mark();
+            let content = voice_page(atlas, &mut l, &frame, ui, view);
+            l.scroll_page(mark, top, bottom, content, ui.page_scroll);
+        }
     }
     // Scroll arrows for a long page (a finger drag scrolls it too).
     if let Some(max) = l.page_overflow
@@ -1270,17 +1274,20 @@ fn host_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View) 
     y + 6.0 - top
 }
 
-fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View) {
+/// The Voice Chat page, laid out from `top` as if it had all the room; the
+/// caller scrolls and clips it as a whole (like the Host page). Returns the
+/// content height.
+fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View) -> f32 {
     let Frame {
         left,
         right,
         width,
         top,
-        bottom,
+        ..
     } = *f;
     let vv = &view.voice;
     let mut y = top;
-    // The microphone card: the orb, the switch, the mode and the state.
+    // The hero card: the orb, the page's own title, the switch and the state.
     let card_top = y;
     l.mark(Mark::Orb { x: left + 22.0, y: y + 22.0 });
     l.mark(Mark::Toggle { x: right - 30.0, y: y + 7.0 });
@@ -1295,6 +1302,7 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
     );
     let state_x = left + 48.0;
     let state_w = right - 104.0 - state_x;
+    l.text("VOICE CHAT", accent(), state_x, y - 2.0);
     let (state, color) = if !vv.enabled {
         ("Voice chat is off", grey())
     } else if !vv.in_world {
@@ -1310,7 +1318,7 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
     } else {
         ("Ready · open mic", WHITE)
     };
-    l.text(fit(atlas, state, state_w), color, state_x, y + 8.0);
+    l.text(fit(atlas, state, state_w), color, state_x, y + 10.0);
     let hint = if !vv.enabled {
         "Proximity voice for CS Engine worlds: no account, no extra app.".to_owned()
     } else if let Some(p) = &vv.mic_problem {
@@ -1320,16 +1328,22 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
     } else {
         "Open mic: sends when you speak. V opens this page.".to_owned()
     };
-    l.text(fit(atlas, &hint, state_w + 36.0), dim(), state_x, y + 20.0);
-    y += 36.0;
+    l.text(fit(atlas, &hint, state_w + 36.0), dim(), state_x, y + 22.0);
+    y += 40.0;
     if vv.enabled {
-        l.text(
-            format!("Mode: {}", if vv.ptt { "Push to talk" } else { "Open mic" }),
-            grey(),
+        // One wide switch says the mode and what tapping it does.
+        l.button(
             left + 4.0,
-            y + 6.0,
+            y,
+            width - 8.0,
+            if vv.ptt {
+                "Mode: Push to talk  ·  tap for Open mic"
+            } else {
+                "Mode: Open mic  ·  tap for Push to talk"
+            },
+            Action::VoiceMode,
+            true,
         );
-        l.button(right - 64.0, y, 60.0, "Change", Action::VoiceMode, true);
         y += 24.0;
         l.step();
         // The sliders, side by side.
@@ -1366,7 +1380,7 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
     l.panel(left - 4.0, card_top - 4.0, width + 8.0, y - card_top + 4.0);
     l.step();
     if !vv.enabled || !vv.in_world || !vv.available {
-        return;
+        return y;
     }
     y += 8.0;
     // Invites received: a card each.
@@ -1405,7 +1419,7 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
             } else {
                 l.mark(Mark::Dot { x: left + 5.0, y: y + 1.0, color: green() });
             }
-            l.text(fit(atlas, &format!("Group · {}", g.name), width - 140.0), green(), left + 14.0, y);
+            l.text(fit(atlas, &format!("YOUR GROUP · {}", g.name), width - 140.0), green(), left + 14.0, y);
             l.button(
                 right - 128.0,
                 y - 6.0,
@@ -1495,7 +1509,7 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
                 y += 26.0;
             }
             None => {
-                l.text("Create a group", accent(), left + 4.0, y);
+                l.text("CREATE A GROUP", accent(), left + 4.0, y);
                 y += 12.0;
                 l.step();
                 let fw = ((width - 80.0) / 2.0).floor();
@@ -1534,50 +1548,45 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
     l.panel(left - 4.0, card_top - 4.0, width + 8.0, y - card_top + 4.0);
     l.step();
     y += 8.0;
-    // Other groups to join, then the players nearby to mute: one scrolled list.
-    enum Row<'a> {
+    // Other groups and nearby players as a grid of mini cards, two per row —
+    // the whole page scrolls (like Host), so every card is reachable.
+    enum Cell<'a> {
         Group(&'a GroupRow),
         Player(&'a (String, bool, bool)),
     }
-    let mut rows: Vec<Row> = Vec::new();
-    rows.extend(vv.groups.iter().filter(|g| !g.mine).map(Row::Group));
-    rows.extend(vv.players.iter().map(Row::Player));
-    let head_h = 12.0;
-    let list_top = y + head_h;
-    let fit_rows = ((bottom - list_top) / ROW).floor().max(1.0) as i32;
-    let total = rows.len() as i32;
-    let scroll = ui.scroll.clamp(0, (total - fit_rows).max(0));
-    if total > fit_rows {
-        l.overflow = Some((total, fit_rows));
-    }
+    let mut cells: Vec<Cell> = Vec::new();
+    cells.extend(vv.groups.iter().filter(|g| !g.mine).map(Cell::Group));
+    cells.extend(vv.players.iter().map(Cell::Player));
     let other_groups = vv.groups.iter().filter(|g| !g.mine).count();
     let head = match (other_groups, vv.players.len()) {
         (0, 0) => "Nobody else in the world yet".to_owned(),
-        (0, n) => format!("Players nearby ({n})"),
-        (g, n) => format!("Groups ({g}) · players ({n})"),
+        (0, n) => format!("PLAYERS NEARBY ({n})"),
+        (g, n) => format!("GROUPS ({g})  ·  PLAYERS ({n})"),
     };
     l.text(head, accent(), left, y);
+    y += 14.0;
     l.step();
-    for (i, row) in rows.iter().enumerate().skip(scroll as usize).take(fit_rows as usize) {
-        let y = list_top + (i as i32 - scroll) as f32 * ROW;
-        match row {
-            Row::Group(g) => {
+    let cw = ((width - 4.0) / 2.0).floor();
+    for (i, cell) in cells.iter().enumerate() {
+        let cx = left + (i % 2) as f32 * (cw + 4.0);
+        let cy = y + (i / 2) as f32 * (ROW + 2.0);
+        l.panel(cx - 2.0, cy - 2.0, cw + 2.0, ROW);
+        match cell {
+            Cell::Group(g) => {
                 if g.locked {
-                    l.mark(Mark::Lock { x: left + 2.0, y: y + 5.0, color: grey() });
+                    l.mark(Mark::Lock { x: cx + 2.0, y: cy + 3.0, color: grey() });
                 } else {
-                    l.mark(Mark::Dot { x: left + 3.0, y: y + 7.0, color: grey() });
+                    l.mark(Mark::Dot { x: cx + 3.0, y: cy + 5.0, color: grey() });
                 }
-                let who: Vec<&str> = g.members.iter().map(|m| m.0.as_str()).collect();
-                let text = format!("{}  ({})", g.name, who.join(", "));
-                l.text(fit(atlas, &text, width - 84.0), WHITE, left + 12.0, y + 6.0);
+                l.text(fit(atlas, &g.name, cw - 66.0), WHITE, cx + 12.0, cy + 4.0);
                 let action = if g.locked {
                     Action::VoiceAskPassword(g.name.clone())
                 } else {
                     Action::VoiceGroupJoin(g.name.clone())
                 };
-                l.button(right - 64.0, y, 60.0, "Join", action, true);
+                l.button(cx + cw - 48.0, cy, 46.0, "Join", action, true);
             }
-            Row::Player((name, muted, heard)) => {
+            Cell::Player((name, muted, heard)) => {
                 let color = if *heard {
                     green()
                 } else if *muted {
@@ -1585,20 +1594,27 @@ fn voice_page(atlas: &HudAtlas, l: &mut Layout, f: &Frame, ui: &Ui, view: &View)
                 } else {
                     WHITE
                 };
-                l.mark(Mark::Speaking { x: left, y: y + 3.0, active: *heard, color });
-                l.text(fit(atlas, name, width - 84.0), color, left + 14.0, y + 6.0);
+                l.mark(Mark::Speaking { x: cx, y: cy + 1.0, active: *heard, color });
+                l.text(fit(atlas, name, cw - 66.0), color, cx + 14.0, cy + 4.0);
                 l.button(
-                    right - 64.0,
-                    y,
-                    60.0,
+                    cx + cw - 48.0,
+                    cy,
+                    46.0,
                     if *muted { "Unmute" } else { "Mute" },
                     Action::VoiceMute(name.clone()),
                     true,
                 );
             }
         }
+        if i % 2 == 1 {
+            l.step();
+        }
+    }
+    if !cells.is_empty() {
+        y += ((cells.len() + 1) / 2) as f32 * (ROW + 2.0);
         l.step();
     }
+    y
 }
 
 fn label(key: &str) -> Text {
@@ -2012,21 +2028,35 @@ mod tests {
             players: vec![("Alex".into(), false, true), ("Bob".into(), true, false)],
             ..VoiceView::default()
         };
+        // At the top: the hero switch, the wide mode toggle, the sliders and
+        // the create form.
         let l = layout(&atlas, size, &ui, &view);
+        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceEnabled));
+        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceMode));
         let create = l.buttons.iter().find(|b| b.action == Action::VoiceGroupCreate).unwrap();
         assert!(create.active);
         assert_eq!(press(&atlas, size, (create.x + 1.0, create.y + 1.0), &ui, &view), Some(Action::VoiceGroupCreate));
-        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceGroupJoin("Open".into())));
-        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceAskPassword("Locked".into())));
-        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceMute("Bob".into())));
         let volume = l.sliders.iter().find(|s| s.knob == Knob::Volume).unwrap();
         match press(&atlas, size, (volume.x + volume.w - 4.0, volume.y + 1.0), &ui, &view) {
             Some(Action::VoiceSet(Knob::Volume, v)) => assert!((v - 1.0).abs() < 0.01),
             other => panic!("not the volume slider: {other:?}"),
         }
+        // The people grid is below the fold: the page scrolls as a whole.
+        let max = page_scroll_range(&atlas, size, &ui, &view);
+        assert!(max > 0.0, "the redesigned Voice page is taller than a phone screen");
+        ui.page_scroll = max;
+        let l = layout(&atlas, size, &ui, &view);
+        let join = l.buttons.iter().find(|b| b.action == Action::VoiceGroupJoin("Open".into())).unwrap();
+        assert_eq!(
+            press(&atlas, size, (join.x + 1.0, join.y + 1.0), &ui, &view),
+            Some(Action::VoiceGroupJoin("Open".into()))
+        );
+        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceAskPassword("Locked".into())));
+        assert!(l.buttons.iter().any(|b| b.action == Action::VoiceMute("Bob".into())));
         // The password prompt replaces the create form.
         ui.join_target = Some("Locked".into());
         ui.password = "pw".into();
+        ui.page_scroll = page_scroll_range(&atlas, size, &ui, &view);
         let l = layout(&atlas, size, &ui, &view);
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceGroupJoin("Locked".into()) && b.active));
         assert!(l.fields.iter().any(|f| f.focus == Focus::Password && f.secret));
@@ -2036,11 +2066,15 @@ mod tests {
         view.voice.groups[0].members.insert(0, ("You".into(), false, false));
         view.voice.invitable = vec!["Bob".into()];
         ui.join_target = None;
+        ui.page_scroll = 0.0;
         let l = layout(&atlas, size, &ui, &view);
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceGroupLeave));
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceInviteToggle));
+        ui.page_scroll = page_scroll_range(&atlas, size, &ui, &view);
+        let l = layout(&atlas, size, &ui, &view);
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceMute("Alex".into())));
         ui.inviting = true;
+        ui.page_scroll = page_scroll_range(&atlas, size, &ui, &view);
         let l = layout(&atlas, size, &ui, &view);
         assert!(l.buttons.iter().any(|b| b.action == Action::VoiceInvite("Bob".into())));
     }
