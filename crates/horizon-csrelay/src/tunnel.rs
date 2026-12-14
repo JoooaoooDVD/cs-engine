@@ -654,6 +654,9 @@ impl Tunnel {
     /// Idempotent; `Drop` runs it too.
     pub fn stop(&self) {
         self.shared.running.store(false, Ordering::SeqCst);
+        // GO_AWAY before the shutdown, like the C client: after it the frame
+        // could never reach the relay. The teardown may send a second one.
+        send_control(&self.shared, w::GO_AWAY, 0, 0, 0);
         if let Some(sock) = self.shared.relay_write.lock().unwrap().as_mut() {
             let _ = sock.shutdown(Shutdown::Both);
         }
