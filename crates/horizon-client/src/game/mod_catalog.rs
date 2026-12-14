@@ -8,7 +8,7 @@
 //! on in their own screens.
 use super::Game;
 use horizon_client::{
-    mod_list::{self, ModList},
+    mod_list::ModList,
     options_ui::{CatalogAction, CatalogItem, OptionsUi},
 };
 use horizon_mods::cs_registry::{self, Entry, Kind};
@@ -355,6 +355,7 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_client::mod_list;
 
     #[test]
     fn url_restrictions() {
