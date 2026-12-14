@@ -1,6 +1,7 @@
 //! A content mod's `assets/` and `data/` (API 0.2, docs/modpacks.md): the
-//! files it adds to the game's resource tree, and the blocks, items and mob
-//! effects it declares in `data/<id>/horizon/{block,item,mob_effect}/`.
+//! files it adds to the game's resource tree, and the blocks, items, mob
+//! effects and entity types it declares in
+//! `data/<id>/horizon/{block,item,mob_effect,entity_type}/`.
 //!
 //! Content is data, not code: nothing here runs in the sandbox. What a mod
 //! may add is fenced instead. Its own namespaces (its id and the ones its
@@ -196,6 +197,34 @@ pub struct MobEffect {
     pub color: u32,
 }
 
+/// The thrown entity templates this build copies. Upstream also has living
+/// templates (its mob registry runs them); here a type is thrown only.
+pub const THROWN_TEMPLATES: [&str; 1] = ["minecraft:snowball"];
+
+/// An entity type the mod adds: a copy of a vanilla thrown template, thrown
+/// from `item` (`data/<id>/horizon/entity_type/`, as upstream declares it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EntityType {
+    /// `<mod id>:<path>`.
+    pub id: String,
+    /// One of [`THROWN_TEMPLATES`].
+    pub template: String,
+    /// One of the mod's own items, which throws it.
+    pub item: String,
+    /// What a hit deals to an entity, as `thrown` damage (0 or more).
+    pub damage: f32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EntityTypeFile {
+    template: String,
+    #[serde(default)]
+    item: Option<String>,
+    #[serde(default)]
+    damage: f32,
+}
+
 #[derive(Debug)]
 enum Source {
     Dir(PathBuf),
@@ -211,6 +240,8 @@ pub struct Content {
     pub blocks: Vec<Block>,
     pub items: Vec<Item>,
     pub effects: Vec<MobEffect>,
+    /// The thrown entity types it declares, by id.
+    pub entity_types: Vec<EntityType>,
     /// Its creative inventory tabs, by id.
     pub creative_tabs: Vec<CreativeTab>,
     /// The namespaces it owns: the mod id, then the manifest's `namespaces`.
@@ -300,6 +331,7 @@ impl Content {
             blocks: Vec::new(),
             items: Vec::new(),
             effects: Vec::new(),
+            entity_types: Vec::new(),
             creative_tabs: Vec::new(),
             namespaces: manifest.owned_namespaces().map(str::to_owned).collect(),
         };
@@ -344,6 +376,7 @@ impl Content {
         let mut blocks = Vec::new();
         let mut items = Vec::new();
         let mut effects = Vec::new();
+        let mut entity_types = Vec::new();
         let mut tabs = Vec::new();
         for name in &self.files {
             let mut parts = name.splitn(3, '/');
@@ -387,11 +420,13 @@ impl Content {
                 items.push((item, name.clone()));
             } else if let Some(effect) = parse("mob_effect") {
                 effects.push((effect, name.clone()));
+            } else if let Some(kind) = parse("entity_type") {
+                entity_types.push((kind, name.clone()));
             } else if let Some(tab) = parse("creative_tab") {
                 tabs.push((tab, name.clone()));
             } else {
                 return Err(format!(
-                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/ and creative_tab/*.json only"
+                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/, entity_type/ and creative_tab/*.json only"
                 ));
             }
         }
@@ -450,6 +485,42 @@ impl Content {
                 return Err(format!("{name}: color is RGB, 0 to 16777215 (0xFFFFFF)"));
             }
             self.effects.push(MobEffect { id: effect, ..file });
+        }
+        // After the items: a thrown type names one of the mod's own items.
+        for (kind, name) in entity_types {
+            let file: EntityTypeFile =
+                serde_json::from_slice(&self.file(&name)?).map_err(|e| format!("{name}: {e}"))?;
+            if !THROWN_TEMPLATES.contains(&file.template.as_str()) {
+                return Err(format!(
+                    "{name}: template {:?} is not a thrown template this build runs ({THROWN_TEMPLATES:?})",
+                    file.template
+                ));
+            }
+            let Some(item) = file.item else {
+                return Err(format!(
+                    "{name}: a thrown type names the item that throws it"
+                ));
+            };
+            // Its own item, so no vanilla item loses its use to it.
+            if !ids.contains(&item) {
+                return Err(format!(
+                    "{name}: item {item:?} is not one of this mod's items"
+                ));
+            }
+            if self.entity_types.iter().any(|t| t.item == item) {
+                return Err(format!(
+                    "{name}: item {item:?} already throws another entity type"
+                ));
+            }
+            if !(file.damage.is_finite() && file.damage >= 0.0) {
+                return Err(format!("{name}: damage is 0 or more"));
+            }
+            self.entity_types.push(EntityType {
+                id: kind,
+                template: file.template,
+                item,
+                damage: file.damage,
+            });
         }
         // After every item, so a remainder may be declared in a later file.
         for (name, rest) in remainders {
@@ -674,6 +745,84 @@ capabilities = ["registries"]
         assert_eq!(content.items[0].rarity, Some(Rarity::Uncommon));
         assert!(content.items[0].components.is_empty());
         assert_eq!(content.items[0].crafting_remainder, None);
+    }
+
+    #[test]
+    fn thrown_entity_types_copy_a_template_and_name_their_item() {
+        // Arsenal's declaration: a grenade item thrown as a snowball.
+        let files: &[(&str, &[u8])] = &[
+            ("data/ruby/horizon/item/grenade.json", ITEM),
+            (
+                "data/ruby/horizon/entity_type/grenade.json",
+                br#"{"template": "minecraft:snowball", "item": "ruby:grenade", "damage": 0.0}"#,
+            ),
+        ];
+        let content = hmod("thrown", MANIFEST_TEXT, files).unwrap();
+        assert_eq!(
+            content.entity_types,
+            [EntityType {
+                id: "ruby:grenade".into(),
+                template: "minecraft:snowball".into(),
+                item: "ruby:grenade".into(),
+                damage: 0.0,
+            }]
+        );
+    }
+
+    #[test]
+    fn a_bad_entity_type_is_refused_naming_the_file() {
+        let name = "data/ruby/horizon/entity_type/grenade.json";
+        for (file, why) in [
+            (
+                r#"{"template": "minecraft:zombie", "item": "ruby:grenade"}"#,
+                "not a thrown template",
+            ),
+            (
+                r#"{"template": "minecraft:egg", "item": "ruby:grenade"}"#,
+                "not a thrown template",
+            ),
+            (r#"{"template": "minecraft:snowball"}"#, "names the item"),
+            (
+                r#"{"template": "minecraft:snowball", "item": "minecraft:diamond"}"#,
+                "not one of this mod's items",
+            ),
+            (
+                r#"{"template": "minecraft:snowball", "item": "ruby:grenade", "damage": -1}"#,
+                "damage is 0 or more",
+            ),
+            (
+                r#"{"template": "minecraft:snowball", "item": "ruby:grenade", "width": 0.6}"#,
+                "unknown field",
+            ),
+        ] {
+            let e = hmod(
+                "thrown-bad",
+                MANIFEST_TEXT,
+                &[
+                    ("data/ruby/horizon/item/grenade.json", ITEM),
+                    (name, file.as_bytes()),
+                ],
+            )
+            .unwrap_err();
+            assert!(e.contains(name) && e.contains(why), "{file}: {e}");
+        }
+        let e = hmod(
+            "thrown-dupe",
+            MANIFEST_TEXT,
+            &[
+                ("data/ruby/horizon/item/grenade.json", ITEM),
+                (
+                    name,
+                    br#"{"template": "minecraft:snowball", "item": "ruby:grenade"}"#.as_slice(),
+                ),
+                (
+                    "data/ruby/horizon/entity_type/other.json",
+                    br#"{"template": "minecraft:snowball", "item": "ruby:grenade"}"#.as_slice(),
+                ),
+            ],
+        )
+        .unwrap_err();
+        assert!(e.contains("already throws"), "{e}");
     }
 
     #[test]

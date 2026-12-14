@@ -588,8 +588,19 @@ impl Mods {
         let snapshot = self.snapshot.clone();
         let world = self.world.clone();
         let (engine, linker) = self.engine()?;
-        let component =
-            Component::new(engine, wasm).map_err(|e| format!("not a component: {e}"))?;
+        let component = Component::new(engine, wasm).map_err(|e| {
+            // Upstream's newer wasm ABI ships plain shared modules with these
+            // guest entry points instead of a component; name that plainly
+            // rather than showing wasmtime's parser error.
+            let marker = |m: &[u8]| wasm.windows(m.len()).any(|w| w == m);
+            if marker(b"horizon_layout") && marker(b"horizon_hook") {
+                "mod.wasm is built for the newer Horizon wasm ABI; this CS Engine runs \
+                 0.1 components. Its content loads, its code needs a newer engine build."
+                    .to_owned()
+            } else {
+                format!("not a component: {e}")
+            }
+        })?;
         let ty = component.component_type();
         let imports: Vec<String> = ty
             .imports(engine)

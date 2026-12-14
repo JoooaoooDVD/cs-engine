@@ -48,6 +48,10 @@ pub(super) struct ModsState {
     pub(super) shake: super::mod_render::Shake,
     /// `--dev-mod PATH`: always on, reloaded when rebuilt.
     pub(super) dev: Vec<PathBuf>,
+    /// The enabled content mods' thrown entity types (an Arsenal grenade):
+    /// item id → template projectile with declared damage. Content loads in
+    /// every build, so this table does too.
+    pub(super) thrown: Vec<horizon_mods::content::EntityType>,
     /// When dev mods were last checked for a rebuild.
     #[cfg(feature = "mods")]
     checked: Option<Instant>,
@@ -280,6 +284,44 @@ fn register_mob_effects(mods: &[horizon_client::mod_content::ContentMod]) {
     }
 }
 
+/// The enabled content mods' thrown entity types, re-read by `start_mods`
+/// so using one of their items throws its template's projectile. The
+/// declarations reach the resources through `content_root` at start.
+pub(super) fn thrown_types(
+    enabled: &std::collections::BTreeSet<String>,
+    dev: &[PathBuf],
+) -> Vec<horizon_mods::content::EntityType> {
+    let here = std::env::current_dir().unwrap_or_default();
+    let mut paths = horizon_mods::find(&here.join(mod_list::DIR));
+    paths.retain(|p| !dev.contains(p));
+    paths.extend(dev.iter().cloned());
+    let mut out: Vec<horizon_mods::content::EntityType> = Vec::new();
+    for path in &paths {
+        let Ok(package) = horizon_mods::Package::read(path) else {
+            continue;
+        };
+        let m = &package.manifest;
+        if (!enabled.contains(&m.id) && !dev.contains(path))
+            || !m
+                .capabilities
+                .contains(&horizon_mods::Capability::Registries)
+        {
+            continue;
+        }
+        let Ok(content) = horizon_mods::Content::read(path, m) else {
+            continue;
+        };
+        for t in content.entity_types {
+            // The first mod claiming an item keeps it, as content_root's
+            // first namespace owner does.
+            if !out.iter().any(|o| o.item == t.item) {
+                out.push(t);
+            }
+        }
+    }
+    out
+}
+
 /// A build without the `mods` feature: no mod runs.
 #[cfg(not(feature = "mods"))]
 impl Game<'_> {
@@ -292,6 +334,7 @@ impl Game<'_> {
                 "Horizon: {found} mod(s) not started: this build has no mod runtime (build with --features mods)"
             );
         }
+        self.mods.thrown = thrown_types(&self.settings.mods.enabled, &self.mods.dev.clone());
         self.list_native_mods();
     }
     pub(super) fn merge_remote_tree(&mut self) {}
@@ -338,6 +381,7 @@ impl Game<'_> {
         };
         let mods = Mods::load_for(self.mod_runs(), &paths, on, vanilla_command);
         self.mods.mods = mods;
+        self.mods.thrown = thrown_types(&self.settings.mods.enabled, &self.mods.dev.clone());
         let chosen = &self.settings.mods;
         self.mods.mods.set_bindings(|id| chosen.keys_of(id));
         // Entries were replaced wholesale: a screen's owner index is stale.
@@ -422,7 +466,11 @@ impl Game<'_> {
         }
         let built_ins = self.native_mod_ids();
         for path in paths {
-            let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let file = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
             let (id, title) = match horizon_mods::index::native::Bundle::read(&path) {
                 Ok(bundle) => {
                     let m = bundle.manifest;

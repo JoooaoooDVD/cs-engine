@@ -66,6 +66,12 @@ namespaces = []              # optional: more namespaces the mod's files use (be
 ```
 
 Unknown keys are refused, so a typo is an error, not a silently ignored permission.
+The registry's metadata keys load too, shown but never acted on: `license`,
+`license_url`, `credits`, `homepage` and `issues`. A `[wasm]` section (written by
+the build tools, as upstream's are) declares the module's integrity:
+`sha512` (128 lowercase hex digits, checked against `mod.wasm` on every read),
+`toolchain`, and optionally `linked` and `built_with`. A module without the
+section is the older format and keeps loading.
 
 ### Content mods (API 0.2)
 
@@ -141,6 +147,20 @@ the inventory its frame and name, without an icon. It does nothing on its own ye
 modifiers. A world opened without the mod drops the effect from its players and mobs. Clients join a server only with
 the same mods' effects, as with its blocks.
 
+A thrown entity type is declared in `data/<id>/horizon/entity_type/<name>.json`:
+a copy of a vanilla thrown template, thrown from one of the mod's own items
+(Arsenal's grenade is thrown as a snowball). `damage` is what a hit deals
+(0 or more; a snowball's blaze bonus still adds). Using the item throws it;
+it is drawn as its template for now:
+
+```json
+{ "template": "minecraft:snowball", "item": "arsenal:grenade", "damage": 0.0 }
+```
+
+This build runs thrown templates only (`minecraft:snowball`); upstream's living
+templates (a zombie copy with its own attributes) need its mob registry work
+and are refused with the reason on the Mods page.
+
 `crafting_remainder` names what the item leaves in the crafting grid when a
 recipe uses it, as a milk bucket leaves a bucket (vanilla's
 `Item.Properties.craftRemainder`, not a data component): a vanilla item or
@@ -170,7 +190,7 @@ namespaces = ["kaisyn", "towns_and_towers"]
 ```
 
 A listed namespace is the mod's as its id is: its `assets/` and `data/` files load, and the game reads its tags,
-recipes, names and loot. Blocks, items and mob effects are declared in `data/<id>/horizon/` only. `minecraft`, `c` and
+recipes, names and loot. Blocks, items, mob effects and entity types are declared in `data/<id>/horizon/` only. `minecraft`, `c` and
 `horizon` cannot be listed. Two mods that are on may not own the same namespace (one's id or listed namespace being
 the other's): the game keeps the first in load order and leaves the other's content out, with "mods A and B both use
 the namespace N; turn one of them off" in the log. Paths use vanilla's resource characters, at most 65,536 files, 16

@@ -3944,10 +3944,13 @@ impl Game<'_> {
                     && let Some(m) = self.mobs.iter_mut().find(|m| m.id == id)
                 {
                     // Snowball.onHitEntity: 3 damage to blazes, 0 otherwise.
+                    // A mod's thrown type declares the base (0 for Arsenal's
+                    // grenade); the blaze bonus still adds on top.
+                    let base = p.thrown_damage.unwrap_or(0.0);
                     let amount = if m.species() == Species::Blaze {
-                        3.0
+                        base + 3.0
                     } else {
-                        0.0
+                        base
                     };
                     m.damage_projectile(amount, source, aim, [p.velocity.x, p.velocity.z]);
                 }
@@ -5193,6 +5196,9 @@ impl Game<'_> {
     /// Throwables and spawn eggs (SnowballItem/EggItem/EnderpearlItem/SpawnEggItem.use).
     pub(super) fn throw_item(&mut self, stack: &ItemStack) -> Result<bool> {
         let item = &*stack.item;
+        // A content mod's thrown entity type: only its own items are in the
+        // table (the content fence checks that), so vanilla's arms win first.
+        let thrown_type = self.mods.thrown.iter().find(|t| t.item == item);
         let kind = match item {
             "minecraft:snowball" => ProjectileKind::Snowball,
             "minecraft:egg" | "minecraft:blue_egg" | "minecraft:brown_egg" => ProjectileKind::Egg,
@@ -5205,6 +5211,8 @@ impl Game<'_> {
                 return Ok(thrown);
             }
             _ if item.ends_with("_spawn_egg") => return self.use_spawn_egg(stack),
+            // The template is a thrown one (minecraft:snowball for now).
+            _ if thrown_type.is_some() => ProjectileKind::Snowball,
             _ => return Ok(false),
         };
         let Some(eye) = self.eye_position() else {
@@ -5219,6 +5227,7 @@ impl Game<'_> {
         let velocity = self.known_player_movement();
         let start = Vec3::new(eye[0], eye[1] - 0.1, eye[2]);
         let mut proj = Projectile::new(kind.clone(), start, Some(Who::Player));
+        proj.thrown_damage = thrown_type.map(|t| t.damage);
         proj.shoot_from_rotation(
             &mut self.world.random,
             self.pitch,

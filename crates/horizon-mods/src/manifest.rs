@@ -27,7 +27,7 @@ const RESERVED_NAMESPACES: [&str; 3] = ["minecraft", "c", "horizon"];
 /// (`find` never mistakes it for a mod: it has no manifest).
 pub const STORAGE_DIR: &str = ".horizon-mod-data";
 /// The biggest `mod.wasm` a mod may ship.
-const MAX_WASM: u64 = 32 << 20;
+const MAX_WASM: u64 = 64 << 20;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -40,6 +40,23 @@ pub struct Manifest {
     pub description: String,
     #[serde(default)]
     pub authors: Vec<String>,
+    /// The registry's metadata lines, as upstream's manifests carry them:
+    /// shown, never acted on. A port keeps its original mod's licence here.
+    #[serde(default)]
+    pub license: String,
+    #[serde(default)]
+    pub license_url: Option<String>,
+    #[serde(default)]
+    pub credits: String,
+    #[serde(default)]
+    pub homepage: Option<String>,
+    #[serde(default)]
+    pub issues: Option<String>,
+    /// A wasm mod's `mod.wasm` integrity section (`cargo horizon-mod build`
+    /// writes it): the SHA-512 of the exact module, and the toolchain that
+    /// built it. Older mods ship `mod.wasm` without it and keep loading.
+    #[serde(default)]
+    pub wasm: Option<Wasm>,
     /// The API line the mod was built for: `0.1`, or `0.2` for content.
     pub api: String,
     #[serde(default)]
@@ -70,6 +87,105 @@ pub enum Side {
     Server,
     /// Both, and the server tells clients which version it expects.
     Both,
+}
+
+/// A wasm mod's `[wasm]` section: what its one `mod.wasm` is and what built
+/// it (upstream's `horizon-mod-package` format; `sha512` and `toolchain`
+/// required, `linked` and `built_with` optional).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(try_from = "WasmFields")]
+pub struct Wasm {
+    sha512: String,
+    toolchain: String,
+    linked: std::collections::BTreeMap<String, String>,
+    built_with: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WasmFields {
+    sha512: String,
+    toolchain: String,
+    #[serde(default)]
+    linked: std::collections::BTreeMap<String, String>,
+    built_with: Option<String>,
+}
+
+impl TryFrom<WasmFields> for Wasm {
+    type Error = String;
+    fn try_from(fields: WasmFields) -> Result<Self, Self::Error> {
+        sha512_hex(&fields.sha512).map_err(|e| format!("[wasm] sha512 {e}"))?;
+        if fields.toolchain.is_empty() {
+            return Err("[wasm] toolchain is empty".into());
+        }
+        for (id, hash) in &fields.linked {
+            sha512_hex(hash).map_err(|e| format!("[wasm] linked {id} {e}"))?;
+        }
+        if fields.built_with.as_deref().is_some_and(str::is_empty) {
+            return Err("[wasm] built_with is empty".into());
+        }
+        Ok(Self {
+            sha512: fields.sha512,
+            toolchain: fields.toolchain,
+            linked: fields.linked,
+            built_with: fields.built_with,
+        })
+    }
+}
+
+/// Checks a SHA-512 written as 128 lowercase hex digits.
+fn sha512_hex(value: &str) -> Result<(), &'static str> {
+    if value.len() == 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        Ok(())
+    } else {
+        Err("must be 128 lowercase hex digits")
+    }
+}
+
+/// The SHA-512 of `bytes`, as `[wasm]` writes it.
+pub fn sha512_of(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha512};
+    Sha512::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+impl Wasm {
+    /// The SHA-512 of the package's `mod.wasm`.
+    pub fn sha512(&self) -> &str {
+        &self.sha512
+    }
+    /// The exact toolchain that built it.
+    pub fn toolchain(&self) -> &str {
+        &self.toolchain
+    }
+    /// The exact `mod.wasm` (by SHA-512) of each dependency it was linked against.
+    pub fn linked(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.linked
+    }
+    /// The converter that made it from a Java mod, when it has no Rust source.
+    pub fn built_with(&self) -> Option<&str> {
+        self.built_with.as_deref()
+    }
+    /// Checks `bytes` are this section's `mod.wasm`: size, header, hash.
+    /// Whether the module runs is the runtime's own check, after this.
+    pub fn check(&self, bytes: &[u8]) -> Result<(), String> {
+        if bytes.len() as u64 > MAX_WASM {
+            return Err(format!("over {} MiB", MAX_WASM >> 20));
+        }
+        if !bytes.starts_with(b"\0asm") {
+            return Err("not a WebAssembly file".into());
+        }
+        if sha512_of(bytes) != self.sha512 {
+            return Err("doesn't match its [wasm] sha512".into());
+        }
+        Ok(())
+    }
 }
 
 /// What a mod may do beyond writing its log. Each is a WIT interface the
@@ -358,6 +474,20 @@ impl Package {
                 "{WASM}: missing (only a content mod, with capability registries, may have no code)"
             ));
         }
+        match (manifest.wasm.as_ref(), wasm.as_deref()) {
+            // The declared module must be the shipped one, byte for byte.
+            (Some(section), Some(bytes)) => {
+                section.check(bytes).map_err(|e| format!("{WASM}: {e}"))?;
+            }
+            (Some(_), None) => {
+                return Err(format!(
+                    "{MANIFEST}: [wasm] is declared but the package has no {WASM}"
+                ));
+            }
+            // A module without [wasm] is the older format: it keeps loading,
+            // unchecked. The runtime validates it as a component regardless.
+            (None, _) => {}
+        }
         Ok(Package { manifest, wasm })
     }
     /// The `.hmod` bytes for `manifest_text` and a component.
@@ -539,6 +669,70 @@ capabilities = ["game-read", "hud"]
         let p = Package::read(&path).unwrap();
         assert_eq!(p.manifest.id, "coords_hud");
         assert_eq!(p.wasm.as_deref(), Some(&b"\0asm"[..]));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn registry_metadata_and_wasm_section_load() {
+        // The registry's mods (item_scroller, musica): metadata lines and a
+        // [wasm] integrity section beside the code capabilities.
+        let module = b"\0asm\x01\0\0\0";
+        let text = format!(
+            "{EXAMPLE}credits = \"Original Java mod by masa.\"\n\
+             homepage = \"https://example.test/home\"\nissues = \"https://example.test/issues\"\n\
+             license = \"LGPL-3.0-only\"\nlicense_url = \"https://example.test/LICENSE\"\n\
+             [wasm]\nsha512 = \"{}\"\ntoolchain = \"1.99.1 58cf8f9c\"\n",
+            sha512_of(module)
+        );
+        let m = Manifest::parse(&text).unwrap();
+        assert_eq!(m.license, "LGPL-3.0-only");
+        assert_eq!(m.credits, "Original Java mod by masa.");
+        assert_eq!(m.homepage.as_deref(), Some("https://example.test/home"));
+        let section = m.wasm.as_ref().unwrap();
+        assert_eq!(section.toolchain(), "1.99.1 58cf8f9c");
+        assert_eq!(section.check(module), Ok(()));
+        let mut changed = module.to_vec();
+        changed[7] = 1;
+        assert!(section.check(&changed).unwrap_err().contains("sha512"));
+        assert!(section.check(b"MZ").unwrap_err().contains("WebAssembly"));
+        let dir = std::env::temp_dir().join(format!("horizon-wasm-meta-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.hmod");
+        std::fs::write(&path, Package::write(&text, module).unwrap()).unwrap();
+        assert_eq!(
+            Package::read(&path).unwrap().wasm.as_deref(),
+            Some(&module[..])
+        );
+        // A module other than the declared one is refused.
+        std::fs::write(&path, Package::write(&text, &changed).unwrap()).unwrap();
+        assert!(Package::read(&path).err().unwrap().contains("sha512"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_bad_or_homeless_wasm_section_is_refused() {
+        let base = format!("{EXAMPLE}[wasm]\n");
+        for bad in [
+            format!("{base}sha512 = \"abc\"\ntoolchain = \"1.99\"\n"),
+            format!("{base}sha512 = \"{}\"\ntoolchain = \"\"\n", "a".repeat(128)),
+            format!(
+                "{base}sha512 = \"{}\"\ntoolchain = \"1.99\"\nextra = 1\n",
+                "a".repeat(128)
+            ),
+        ] {
+            assert!(Manifest::parse(&bad).is_err(), "{bad}");
+        }
+        // [wasm] with no module: refused even for a content mod.
+        let declared = format!(
+            "id = \"m\"\nname = \"M\"\nversion = \"1\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\n\
+             [wasm]\nsha512 = \"{}\"\ntoolchain = \"1.99\"\n",
+            "a".repeat(128)
+        );
+        let dir = std::env::temp_dir().join(format!("horizon-wasm-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.hmod");
+        std::fs::write(&path, Package::write_files(&declared, None, &[]).unwrap()).unwrap();
+        assert!(Package::read(&path).err().unwrap().contains("no mod.wasm"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
