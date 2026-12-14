@@ -9,6 +9,7 @@ pub mod api_level;
 #[cfg(feature = "runtime")]
 pub mod commands;
 pub mod content;
+pub mod cs_registry;
 #[cfg(feature = "index")]
 pub mod index;
 pub mod manifest;
@@ -18,9 +19,9 @@ mod runtime;
 #[cfg(feature = "sunrise-registry")]
 pub mod smod_inspect;
 #[cfg(feature = "sunrise-registry")]
-pub mod sunrise_registry;
-#[cfg(feature = "sunrise-registry")]
 pub mod sunrise_content;
+#[cfg(feature = "sunrise-registry")]
+pub mod sunrise_registry;
 #[cfg(feature = "runtime")]
 pub mod testing;
 

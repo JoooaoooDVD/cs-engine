@@ -178,7 +178,7 @@ mod mod_input;
 mod mod_panel;
 mod mod_render;
 mod mods;
-mod smod_catalog;
+mod mod_catalog;
 mod mount_menu;
 mod mounts;
 mod moved_extras;
@@ -1869,7 +1869,7 @@ struct WorldIcon {
 }
 
 struct Game<'a> {
-    smod_catalog: smod_catalog::Catalog,
+    mod_catalog: mod_catalog::Catalog,
     /// Shared with an integrated server; `collision` and `motion` borrow from it.
     res: Arc<Resources>,
     rest_loader: Option<WorldRestLoader>,
@@ -16889,7 +16889,7 @@ impl<'a> Game<'a> {
             &gui.atlas.translucent,
         );
         Ok(Game {
-            smod_catalog: Default::default(),
+            mod_catalog: Default::default(),
             res: res.clone(),
             rest_loader: None,
             pending_entry: None,

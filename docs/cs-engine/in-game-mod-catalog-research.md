@@ -1,9 +1,24 @@
 # In-game mod catalog: compatibility investigation
 
-Status: **in-game catalog and one recipe-only adapter; native activation is not implemented**.
-The signed catalog saves unsupported native packages as source only. The exact
-`jrftl` 0.1.1 release has a separately checked adapter for its two cooking
-recipes; that does not mean general Sunrise content or native support. See
+Status: **the in-game catalog installs from the CS Engine registry, as CS
+Launcher X does**. Options > Mods > Download mods
+(`crates/horizon-client/src/game/mod_catalog.rs`) reads
+`https://horizon-rust.github.io/horizon-mods/index.json`
+(`horizon_mods::cs_registry`, the launcher's `CsEngineRegistry` contract:
+first version per project, revoked ids skipped, HTTPS-only downloads, plain
+file names). A download must match the registry's sha256, and a `.hmod` must
+pass `Package::read` and the content fence before it is renamed into
+`horizon-mods/`; installing writes the same `mod.<id>:true` line the launcher
+writes, so both installers share one folder and one state file. Native mods
+are offered only when this build compiled them in (`native_mod_ids`); resource
+packs and shaders land in their folders and are turned on in their own
+screens. Trust is HTTPS plus a pinned host allowlist plus the registry's
+sha256, exactly the launcher's model — not the signed Sunrise index below.
+
+The earlier Sunrise catalog (source-only saves and the one `jrftl` recipe
+adapter) was replaced by this; `horizon_mods::sunrise_registry` and
+`sunrise_content` remain as tested library code for that separate signed
+format. The investigation below is kept for the record. See
 `sunrise-native-gap.md`.
 
 Starling's in-game Catalog opens from Mods, uses asynchronous searching, checks

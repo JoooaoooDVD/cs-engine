@@ -155,14 +155,14 @@ impl Game<'_> {
     }
     pub(super) fn draw_options(&mut self, batch: &mut HudBatch) {
         self.watch_pack_folder();
-        if let Some(id) = self.smod_catalog.poll(&mut self.ui.options) {
-            self.settings.mods.disabled.remove(id);
-            self.settings.mods.enabled.insert(id.to_owned());
-            self.settings.save(&Self::options_path());
-            let home = Self::options_path();
-            if !horizon_client::mod_list::ModList::load(home.parent().unwrap_or(std::path::Path::new("."))).enabled.contains(id) {
-                self.ui.options.smod_status = "Installed, but could not save enabled state".into();
-            }
+        if let Some(super::mod_catalog::Done::Enable(id)) =
+            self.mod_catalog.poll(&mut self.ui.options)
+        {
+            let home = Self::mods_home();
+            super::mod_catalog::enable(&mut self.ui.options, &mut self.settings.mods, &home, &id);
+            // Starts a code mod at once; a content mod's registries are read
+            // at start, so its row keeps the restart note from the poll.
+            self.start_mods();
         }
         let mut ui = std::mem::take(&mut self.ui.options);
         ui.draw(&self.settings, batch, &self.gui.atlas, self.cursor);
@@ -370,24 +370,38 @@ impl Game<'_> {
                     let _ = std::fs::create_dir_all(&dir);
                     super::packs::open_folder(&dir);
                 }
-                Event::RefreshSmodCatalog => {
-                    if self.smod_catalog.refresh() {
-                        self.ui.options.smod_busy = true;
-                        self.ui.options.smod_status = "Loading signed Sunrise catalog...".into();
+                Event::RefreshModCatalog => {
+                    let natives = self.native_mod_ids();
+                    if self.mod_catalog.refresh(&Self::mods_home(), natives) {
+                        self.ui.options.catalog_busy = true;
+                        self.ui.options.catalog_status = "Loading the CS Engine mod list...".into();
                     }
                 }
-                Event::DownloadSmod(i) => {
-                    let dir = Self::options_path().with_file_name("sunrise-downloads");
-                    let mods = Self::options_path().with_file_name(horizon_client::mod_list::DIR);
-                    if self.smod_catalog.download(i, dir, mods) {
-                        self.ui.options.smod_busy = true;
-                        self.ui.options.smod_status = "Downloading and checking source package...".into();
+                Event::ModCatalogAct(i) => {
+                    let Some(row) = self.ui.options.mod_catalog.get(i) else {
+                        continue;
+                    };
+                    let (action, id) = (row.action.clone(), row.id.clone());
+                    match action {
+                        horizon_client::options_ui::CatalogAction::Install => {
+                            if self.mod_catalog.install(i) {
+                                self.ui.options.catalog_busy = true;
+                                self.ui.options.catalog_status =
+                                    "Downloading and checking...".into();
+                            }
+                        }
+                        horizon_client::options_ui::CatalogAction::Enable => {
+                            let home = Self::mods_home();
+                            super::mod_catalog::enable(
+                                &mut self.ui.options,
+                                &mut self.settings.mods,
+                                &home,
+                                &id,
+                            );
+                            self.start_mods();
+                        }
+                        _ => {}
                     }
-                }
-                Event::OpenSmodDownloads => {
-                    let dir = Self::options_path().with_file_name("sunrise-downloads");
-                    let _ = std::fs::create_dir_all(&dir);
-                    super::packs::open_folder(&dir);
                 }
                 Event::OpenModFolder => {
                     let dir = Self::options_path().with_file_name(horizon_client::mod_list::DIR);

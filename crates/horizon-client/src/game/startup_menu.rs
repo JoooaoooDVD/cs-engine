@@ -27,7 +27,7 @@ pub(super) struct StartupMenu {
     pub(super) last_frame: Option<Instant>,
     title: Option<Title>,
     options: OptionsUi,
-    smod_catalog: smod_catalog::Catalog,
+    mod_catalog: mod_catalog::Catalog,
     options_open: bool,
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(horizon_client::win_screen::WinScreen, Instant)>,
@@ -134,7 +134,7 @@ impl StartupMenu {
         game.clipboard = std::mem::take(&mut self.clipboard);
         game.text_selection = std::mem::take(&mut self.selection);
         game.perf = std::mem::take(&mut self.perf);
-        game.smod_catalog = std::mem::take(&mut self.smod_catalog);
+        game.mod_catalog = std::mem::take(&mut self.mod_catalog);
         // Preserve an existing resource-error screen opened by start_game.
         if self.options_open {
             let resource_error = game.ui.options.resource_error.take();
@@ -489,24 +489,44 @@ impl Loading {
                     let _ = std::fs::create_dir_all(&dir);
                     packs::open_folder(&dir);
                 }
-                Event::RefreshSmodCatalog => {
-                    if self.menu.smod_catalog.refresh() {
-                        self.menu.options.smod_busy = true;
-                        self.menu.options.smod_status = "Loading signed Sunrise catalog...".into();
+                Event::RefreshModCatalog => {
+                    // No game yet: which native mods this build ships is
+                    // answered in game (Options > Mods > Download mods).
+                    if self
+                        .menu
+                        .mod_catalog
+                        .refresh(&Game::mods_home(), Vec::new())
+                    {
+                        self.menu.options.catalog_busy = true;
+                        self.menu.options.catalog_status =
+                            "Loading the CS Engine mod list...".into();
                     }
                 }
-                Event::DownloadSmod(i) => {
-                    let dir = Game::options_path().with_file_name("sunrise-downloads");
-                    let mods = Game::options_path().with_file_name(horizon_client::mod_list::DIR);
-                    if self.menu.smod_catalog.download(i, dir, mods) {
-                        self.menu.options.smod_busy = true;
-                        self.menu.options.smod_status = "Downloading and checking source package...".into();
+                Event::ModCatalogAct(i) => {
+                    let row = self.menu.options.mod_catalog.get(i);
+                    let (action, id) = match row {
+                        Some(r) => (r.action.clone(), r.id.clone()),
+                        None => continue,
+                    };
+                    match action {
+                        horizon_client::options_ui::CatalogAction::Install => {
+                            if self.menu.mod_catalog.install(i) {
+                                self.menu.options.catalog_busy = true;
+                                self.menu.options.catalog_status =
+                                    "Downloading and checking...".into();
+                            }
+                        }
+                        horizon_client::options_ui::CatalogAction::Enable => {
+                            let home = Game::mods_home();
+                            mod_catalog::enable(
+                                &mut self.menu.options,
+                                &mut self.settings.mods,
+                                &home,
+                                &id,
+                            );
+                        }
+                        _ => {}
                     }
-                }
-                Event::OpenSmodDownloads => {
-                    let dir = Game::options_path().with_file_name("sunrise-downloads");
-                    let _ = std::fs::create_dir_all(&dir);
-                    packs::open_folder(&dir);
                 }
                 Event::OpenModFolder => {
                     let dir = Game::options_path().with_file_name(horizon_client::mod_list::DIR);
@@ -565,7 +585,9 @@ impl Loading {
             right,
         );
         #[cfg(target_os = "android")]
-        if !drag && !right && self.menu.options.page() == Page::ModCatalog
+        if !drag
+            && !right
+            && self.menu.options.page() == Page::ModCatalog
             && self.menu.options.settings_search_active()
         {
             let initial = self.menu.options.android_edit_value(&gui.atlas);
@@ -1216,13 +1238,18 @@ impl Loading {
                 self.menu.win = None;
             }
         } else if self.menu.options_open {
-            if let Some(id) = self.menu.smod_catalog.poll(&mut self.menu.options) {
-                self.settings.mods.disabled.remove(id);
-                self.settings.mods.enabled.insert(id.to_owned());
-                self.settings.save(&Game::options_path());
-                let home = Game::options_path();
-                if !horizon_client::mod_list::ModList::load(home.parent().unwrap_or(std::path::Path::new("."))).enabled.contains(id) {
-                    self.menu.options.smod_status = "Installed, but could not save enabled state".into();
+            if let Some(mod_catalog::Done::Enable(id)) =
+                self.menu.mod_catalog.poll(&mut self.menu.options)
+            {
+                let home = Game::mods_home();
+                mod_catalog::enable(&mut self.menu.options, &mut self.settings.mods, &home, &id);
+                // Nothing is running yet: even a content mod loads at world
+                // start, so no restart is needed from the title screen.
+                if horizon_client::mod_list::ModList::load(&home)
+                    .enabled
+                    .contains(&id)
+                {
+                    self.menu.options.catalog_status = "Installed - it loads when you play.".into();
                 }
             }
             self.menu
