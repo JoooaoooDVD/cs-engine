@@ -53,6 +53,14 @@ pub fn set_scale(scale: RenderScale) {
     REQUESTED_SCALE.store(scale.percent(), std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The resolution scale currently in effect (percent), for the performance overlay.
+#[cfg(target_os = "android")]
+pub fn scale_percent() -> u32 {
+    REQUESTED_SCALE
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .clamp(25, 100)
+}
+
 #[cfg(target_os = "android")]
 fn desired(window: &winit::window::Window) -> Option<[u32; 2]> {
     let scale = RenderScale::new(REQUESTED_SCALE.load(std::sync::atomic::Ordering::Relaxed));

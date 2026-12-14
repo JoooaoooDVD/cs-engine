@@ -7461,6 +7461,24 @@ impl Game<'_> {
                 (b.height * b.scale).round() as u32,
             ];
             self.draw_debug_overlay(b, safe_size);
+            // Show the settings driving performance next to the frame stats, so a player
+            // can read FPS against render/simulation distance and resolution scale.
+            let scale_percent = {
+                #[cfg(target_os = "android")]
+                {
+                    crate::display::scale_percent()
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    100
+                }
+            };
+            self.frame_graph
+                .set_context(Some(horizon_client::perf_overlay::Context {
+                    render_distance: self.settings.render_distance.max(0) as u32,
+                    simulation_distance: self.settings.simulation_distance.max(0) as u32,
+                    scale_percent,
+                }));
             self.frame_graph
                 .draw(self.settings.horizon.overlay, b, &self.gui.atlas);
         });
