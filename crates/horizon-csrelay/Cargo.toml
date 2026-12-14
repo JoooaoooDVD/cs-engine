@@ -1,0 +1,12 @@
+[package]
+name = "horizon-csrelay"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "CS Relay tunnel client: the Craft Studio world-hosting relay (HOST line + yamux streams), with the login-name door and MOTD splice enforced natively — the Rust twin of the CS Launcher's C client"
+
+[dependencies]
+# Pure std on purpose: busy native threads next to the game, no async runtime.
+
+[lints]
+workspace = true

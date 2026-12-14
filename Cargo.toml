@@ -27,6 +27,7 @@ members = [
     "crates/horizon-bench",
     "crates/horizon-friends",
     "crates/horizon-e4mc",
+    "crates/horizon-csrelay",
     "crates/horizon-relay",
     "crates/horizon-mod-sdk",
     "crates/horizon-mods",
