@@ -18483,6 +18483,24 @@ fn start_game<'a>(
         Some(settings) => settings,
         None => Settings::load(&std::env::current_dir()?.join("options.txt")),
     };
+    // First launch on a phone (no options.txt yet): pick the graphics profile
+    // that fits the device's RAM once, so a new player doesn't start on
+    // settings their phone can't carry. One /proc/meminfo read, no polling;
+    // an existing options.txt is never touched, and every later choice stays
+    // the player's own in the Graphics screen.
+    #[cfg(target_os = "android")]
+    {
+        let path = std::env::current_dir()?.join("options.txt");
+        if !path.exists()
+            && let Some(mb) = std::fs::read_to_string("/proc/meminfo")
+                .ok()
+                .and_then(|t| horizon_client::graphics_ui::total_ram_mb_from_meminfo(&t))
+        {
+            horizon_client::graphics_ui::PhoneProfile::for_ram(mb).apply(&mut settings);
+            settings.save(&path);
+            log::info!("First launch: auto device profile for {mb} MB RAM");
+        }
+    }
     if let Some(d) = options.distance_override {
         settings.render_distance = d;
     }

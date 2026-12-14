@@ -886,7 +886,10 @@ fn tab_rows(rows: Vec<Row>, tab: GraphicsTab) -> Vec<Row> {
 
 /// Manual starting points, not RAM detection or a performance guarantee.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PhoneProfile {
+/// The device tiers, as the Graphics screen's four buttons. Choosing one
+/// stays the player's explicit opt-in; only a first launch (no options.txt
+/// yet) picks one automatically via [`PhoneProfile::for_ram`].
+pub enum PhoneProfile {
     Gb4,
     Gb6,
     Gb8,
@@ -894,6 +897,18 @@ enum PhoneProfile {
 }
 impl PhoneProfile {
     const ALL: [Self; 4] = [Self::Gb4, Self::Gb6, Self::Gb8, Self::HighEnd];
+
+    /// The tier for a phone's total RAM. Android reports less than the
+    /// marketed size (a "4 GB" phone shows ~3.7 GB), so the cutoffs sit
+    /// between the tiers, not at them.
+    pub fn for_ram(total_ram_mb: u64) -> Self {
+        match total_ram_mb {
+            ..5_000 => Self::Gb4,
+            5_000..7_000 => Self::Gb6,
+            7_000..10_000 => Self::Gb8,
+            _ => Self::HighEnd,
+        }
+    }
     fn label(self) -> &'static str {
         match self {
             Self::Gb4 => "4 GB",
@@ -910,7 +925,7 @@ impl PhoneProfile {
             Self::HighEnd => Preset::Quality,
         }
     }
-    fn apply(self, settings: &mut Settings) {
+    pub fn apply(self, settings: &mut Settings) {
         crate::graphics::apply_preset_for_platform(self.preset(), settings, true);
         // Keep the low-memory profiles lightweight even when switching from a
         // previous high-quality custom setup. These options apply immediately.
@@ -926,6 +941,15 @@ impl PhoneProfile {
         graphics.upscaling = Upscaling::Native;
         graphics.workers = 0;
     }
+}
+
+/// `MemTotal` from Linux `/proc/meminfo` (kB), as whole MB. One read at first
+/// launch — no polling, no Android API needed; the file is readable from the
+/// app sandbox.
+pub fn total_ram_mb_from_meminfo(text: &str) -> Option<u64> {
+    let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
+    let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024)
 }
 
 /// Four large, separate targets fit the normal 320x240 GUI minimum.
@@ -1402,6 +1426,39 @@ impl GraphicsUi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_launch_profiles_follow_the_phones_real_ram() {
+        // Android reports less than the marketed size: a 4 GB phone shows
+        // ~3.7 GB, an 8 GB phone ~7.4 GB, a 12 GB flagship ~11 GB.
+        for (mb, preset) in [
+            (3_700u64, Preset::MaxFps),
+            (5_600, Preset::Performance),
+            (7_400, Preset::Balanced),
+            (11_300, Preset::Quality),
+            // The cutoffs themselves.
+            (4_999, Preset::MaxFps),
+            (5_000, Preset::Performance),
+            (7_000, Preset::Balanced),
+            (10_000, Preset::Quality),
+        ] {
+            assert_eq!(PhoneProfile::for_ram(mb).preset(), preset, "{mb} MB");
+        }
+        // Applying a tier is the same deterministic setup the buttons use.
+        let mut s = Settings::default();
+        PhoneProfile::for_ram(3_700).apply(&mut s);
+        assert_eq!(s.horizon.preset, Preset::MaxFps);
+        assert!(!s.smooth_lighting);
+    }
+
+    #[test]
+    fn meminfo_total_parses_and_rejects_gracefully() {
+        let text = "MemTotal:        3823456 kB\nMemFree:          123456 kB\n";
+        assert_eq!(total_ram_mb_from_meminfo(text), Some(3733));
+        assert_eq!(total_ram_mb_from_meminfo("MemFree: 1 kB\n"), None);
+        assert_eq!(total_ram_mb_from_meminfo("MemTotal:  broken kB\n"), None);
+        assert_eq!(total_ram_mb_from_meminfo(""), None);
+    }
 
     #[test]
     fn setup_is_a_dedicated_picker_and_buttons_fit_small_screens() {
