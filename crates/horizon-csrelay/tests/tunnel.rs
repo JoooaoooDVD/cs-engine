@@ -151,8 +151,14 @@ fn guests_play_through_the_door_and_refusals_never_reach_the_world() {
         login.extend_from_slice(&login_start("Bob"));
         send_data(&mut s, 1, &login);
         send_data(&mut s, 1, b"hello world");
-        let (id, payload) = read_data(&mut s);
-        assert_eq!((id, payload.as_slice()), (1, &b"hello world"[..]));
+        // The world echoes the login bytes too (and TCP may coalesce them
+        // with the payload): accumulate until the payload has been round-tripped.
+        let mut echoed = Vec::new();
+        while !echoed.windows(b"hello world".len()).any(|w| w == b"hello world") {
+            let (id, payload) = read_data(&mut s);
+            assert_eq!(id, 1);
+            echoed.extend_from_slice(&payload);
+        }
         // Wait for the host to close the door, then Eve tries to get in.
         while !relay_done.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(20));

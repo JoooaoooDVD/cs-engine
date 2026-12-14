@@ -360,7 +360,8 @@ fn open_stream(shared: &Arc<Shared>, id: u32, lan: u16) {
         .name(format!("csrelay-guest-{id}"))
         .spawn({
             let shared = Arc::clone(shared);
-            move || bridge_loop(&shared, &s, local)
+            let bridge = Arc::clone(&s);
+            move || bridge_loop(&shared, &bridge, local)
         }) {
         Ok(handle) => shared.bridges.lock().unwrap().push(handle),
         Err(_) => close_stream(shared, &s, true),

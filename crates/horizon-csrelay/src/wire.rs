@@ -290,7 +290,7 @@ impl Door {
         }
         let name: String = body2[start..start + nlen as usize]
             .iter()
-            .map(|&c| if c < 0x20 { '?' } else { c } as char)
+            .map(|&c| if c < 0x20 { b'?' } else { c } as char)
             .collect();
         Verdict::Login(Some(name))
     }
