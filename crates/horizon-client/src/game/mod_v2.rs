@@ -256,27 +256,45 @@ impl Game<'_> {
                 Some(Box::new(V2Ctx::new(id, &data)))
             });
         for (id, reply) in answers {
-            for (name, w, h, rgba) in super::mod_v2_draw::runtime_sprites(&reply) {
-                let slot = self.mods.v2_sprite_next;
-                let key = format!("horizon/mod-sprite{slot}");
-                let Some(rect) = self.gui.atlas.sprites.get(&key).copied() else {
-                    log::warn!("Horizon: {id}: no free runtime-sprite page for {name}");
-                    break;
+            'sprite: for (name, w, h, rgba) in super::mod_v2_draw::runtime_sprites(&reply) {
+                // The first free page this PNG fits: the 256² sheet page for
+                // sheets, a 64² page for icons.
+                let mut found = None;
+                for slot in 0..horizon_client::hud::MOD_SPRITE_SLOTS {
+                    if self.mods.v2_sprite_pages.contains(&slot) {
+                        continue;
+                    }
+                    let key = format!("horizon/mod-sprite{slot}");
+                    let Some(rect) = self.gui.atlas.sprites.get(&key).copied() else {
+                        continue;
+                    };
+                    // The page as the atlas actually packed it: never assume
+                    // its size, so a fitted atlas cannot be overwritten.
+                    let (pw, ph) = rect.texels((self.gui.atlas.width, self.gui.atlas.height));
+                    if pw >= w && ph >= h && pw > 0 && ph > 0 {
+                        found = Some((slot, rect, pw, ph));
+                        break;
+                    }
+                }
+                let Some((slot, rect, pw, ph)) = found else {
+                    log::warn!("Horizon: {id}: no free runtime-sprite page fits {name} ({w}x{h})");
+                    continue 'sprite;
                 };
                 let (aw, ah) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+                let (pw, ph) = (pw as usize, ph as usize);
                 // A clear page with the PNG at its top left.
-                let mut page = vec![0u8; 256 * 256 * 4];
+                let mut page = vec![0u8; pw * ph * 4];
                 for row in 0..h as usize {
                     let src = row * w as usize * 4;
-                    let dst = row * 256 * 4;
+                    let dst = row * pw * 4;
                     page[dst..dst + w as usize * 4]
                         .copy_from_slice(&rgba[src..src + w as usize * 4]);
                 }
                 self.mods.v2_sprite_patches.push(horizon_client::font::Patch {
                     x: (rect.u0 * aw).round() as u32,
                     y: (rect.v0 * ah).round() as u32,
-                    width: 256,
-                    height: 256,
+                    width: pw as u32,
+                    height: ph as u32,
                     rgba: page,
                 });
                 self.gui.atlas.sprites.insert(
@@ -290,7 +308,7 @@ impl Game<'_> {
                         h,
                     },
                 );
-                self.mods.v2_sprite_next += 1;
+                self.mods.v2_sprite_pages.insert(slot);
                 log::info!("Horizon: {id} sprite {name} ({w}x{h}) on page {slot}");
             }
         }

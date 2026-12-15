@@ -42,6 +42,10 @@ fn shared() -> Result<Engine, String> {
         .get_or_init(|| {
             let mut config = Config::new();
             config.consume_fuel(true);
+            // Winch, the baseline compiler: a phone pays seconds instead of
+            // cranelift's minute per guest, and a HUD mod's frame is small
+            // enough that the slower code never shows.
+            config.strategy(wasmtime::Strategy::Winch);
             // Threads and shared memory are compiled out of this wasmtime
             // (the crate enables no `threads` feature), so a guest that wants
             // them is refused at compile — upstream's config refuses them too.
@@ -53,19 +57,47 @@ fn shared() -> Result<Engine, String> {
 /// The cache root for a load: `CS_WASM2_CACHE` wins (a private directory the
 /// player or a test picked), else the profile folder beside the mods.
 fn cache_root(parent: Option<&Path>) -> Option<PathBuf> {
-    let parent = std::env::var_os("CS_WASM2_CACHE")
-        .map(PathBuf::from)
-        .or_else(|| parent.map(Path::to_path_buf))?;
-    match cache::root(&parent) {
-        Ok(root) => Some(root),
-        Err(why) => {
-            static WARNED: OnceLock<()> = OnceLock::new();
-            WARNED.get_or_init(|| {
-                log::info!("wasm2: compiled-module cache off: {why}");
-            });
-            None
+    // CS_WASM2_CACHE wins; then beside the mods folder, then the process's
+    // private temp root (Android sets TMPDIR inside the app's own cache), so
+    // a profile on shared storage still gets a cache the second launch.
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(dir) = std::env::var_os("CS_WASM2_CACHE") {
+        candidates.push(PathBuf::from(dir));
+    } else {
+        candidates.extend(parent.map(Path::to_path_buf));
+        candidates.extend(std::env::var_os("TMPDIR").map(PathBuf::from));
+    }
+    let mut why = String::from("no private directory offered");
+    for candidate in candidates {
+        match cache::root(&candidate) {
+            Ok(root) => return Some(root),
+            Err(e) => why = e,
         }
     }
+    static WARNED: OnceLock<()> = OnceLock::new();
+    WARNED.get_or_init(|| {
+        log::info!("wasm2: compiled-module cache off: {why}");
+    });
+    None
+}
+
+/// Compiles the std member and every guest's module ahead of the handshakes,
+/// guests in parallel: a cold load pays one compile's wall time, not their
+/// sum, and a warm one only reads the cache. Failures here are silent — the
+/// start that follows reports them properly.
+pub fn precompile(guests: &[&[u8]], cache_parent: Option<&Path>) {
+    let Ok(engine) = shared() else { return };
+    let root = cache_root(cache_parent);
+    let _ = std_module(&engine, root.as_deref());
+    std::thread::scope(|scope| {
+        for wasm in guests {
+            let engine = &engine;
+            let root = root.as_deref();
+            scope.spawn(move || {
+                let _ = cache::module(engine, root, wasm);
+            });
+        }
+    });
 }
 
 /// The std member, compiled once per root (in memory, or from the disk cache).
@@ -92,9 +124,11 @@ pub const STD_WASM: &[u8] = include_bytes!("../../wasm-std/horizon-wasm-std.wasm
 
 /// Fuel for one load (compile, relocations, constructors, the handshake).
 const LOAD_FUEL: u64 = 8_000_000_000;
-/// Fuel for one hook or transport call: generous for a HUD frame, bounded so
-/// a runaway guest stops itself instead of the game.
-const CALL_FUEL: u64 = 400_000_000;
+/// Fuel for one hook or transport call: a HUD pass measures in the tens of
+/// thousands of instructions, so ten million is orders of magnitude of
+/// headroom — while a runaway guest burns it in well under a frame instead
+/// of freezing the game for seconds.
+const CALL_FUEL: u64 = 10_000_000;
 
 /// One thing a mod asked to draw this frame, in GUI pixels, colours
 /// `0xAARRGGBB`. The game composites these over its HUD with its own font.

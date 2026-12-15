@@ -46,9 +46,9 @@ pub(super) struct ModsState {
     /// The wasm mods' sprite pages, uploaded with the next HUD frame.
     #[cfg(feature = "mods")]
     pub(super) v2_sprite_patches: Vec<horizon_client::font::Patch>,
-    /// The next free runtime-sprite page.
+    /// The runtime-sprite pages already taken this load.
     #[cfg(feature = "mods")]
-    pub(super) v2_sprite_next: usize,
+    pub(super) v2_sprite_pages: std::collections::HashSet<usize>,
     /// Capability `render`'s camera shakes.
     #[cfg(feature = "mods")]
     pub(super) shake: super::mod_render::Shake,

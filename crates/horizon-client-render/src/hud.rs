@@ -94,8 +94,10 @@ pub const MAX_ATLAS_SIZE: u32 = 16384;
 /// framed maps, so the pool holds a wall; too few slots re-upload every map
 /// every frame. 26.3's `MapTextureManager` keeps a texture per map instead.
 pub const MAP_SLOTS: usize = 256;
-/// Runtime-sprite pages the wasm mods may fill (one PNG each, ≤256²).
-pub const MOD_SPRITE_SLOTS: usize = 8;
+/// Runtime-sprite pages the wasm mods may fill (one PNG each): page 0 takes
+/// a full 256² sheet, the rest take small icons at 64², so the reservation
+/// stays under half a MiB of atlas.
+pub const MOD_SPRITE_SLOTS: usize = 12;
 /// The atlas slot the minimap extra draws into.
 pub const MINIMAP_SPRITE: &str = "horizon/minimap";
 /// Atlas slots for downloaded player skins (`skins/<sha1>`), 64x64 each.
@@ -370,11 +372,12 @@ impl HudAtlas {
         }
         // Pages for the new-ABI mods' runtime sprites (register_runtime_sprites).
         for i in 0..MOD_SPRITE_SLOTS {
+            let side = if i == 0 { 256 } else { 64 };
             images.push((
                 format!("horizon/mod-sprite{i}"),
-                256,
-                256,
-                vec![0; 256 * 256 * 4],
+                side,
+                side,
+                vec![0; (side * side * 4) as usize],
             ));
         }
         // The minimap extra's image (game/extras.rs).
@@ -597,7 +600,7 @@ impl HudAtlas {
     /// map/skin/GUI slots. Terrain uses separate texture arrays and is unchanged.
     #[cfg(any(target_os = "android", test))]
     fn fit_mobile_atlas(
-        images: &mut [PackedImage],
+        images: &mut Vec<PackedImage>,
         gui_sizes: &mut HashMap<String, (u32, u32)>,
         flags: &HashMap<String, TextureFlags>,
         limit: u32,
@@ -645,6 +648,17 @@ impl HudAtlas {
                         changed = true;
                     }
                     if !changed {
+                        // Last resort: the wasm mods' sprite pages go before
+                        // the load fails — missing mod icons beat a game that
+                        // cannot start.
+                        let before = images.len();
+                        images.retain(|(name, ..)| !name.starts_with("horizon/mod-sprite"));
+                        if images.len() != before {
+                            log::info!(
+                                "Dropped wasm-mod sprite pages to fit the adapter's {limit}px texture limit"
+                            );
+                            continue;
+                        }
                         return Err(error);
                     }
                     log::info!(

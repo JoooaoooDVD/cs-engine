@@ -517,6 +517,17 @@ impl Mods {
             .filter(|p| enabled(&p.manifest.id))
             .map(|p| crate::wasm2::PackageInfo2::of(&p.manifest, p.wasm.as_ref().map(|_| true)))
             .collect();
+        // Warm the std member and every enabled guest's module in parallel
+        // before the serial handshakes below.
+        let guests: Vec<&[u8]> = read
+            .iter()
+            .filter_map(|(_, read)| read.as_ref().ok())
+            .filter(|p| enabled(&p.manifest.id))
+            .filter_map(|p| p.wasm.as_deref().filter(|w| new_abi(w)))
+            .collect();
+        if !guests.is_empty() {
+            crate::wasm2::precompile(&guests, cache_parent);
+        }
         for (path, read) in &read {
             let modified = modified(path);
             let mut entry = Entry {
