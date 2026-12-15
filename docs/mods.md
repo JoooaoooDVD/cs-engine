@@ -28,6 +28,29 @@ the reason in the log.
 
 Benchmarks (`--benchmark`) never load mods.
 
+## Wasm code mods (CS Engine)
+
+The CS Engine registry also ships **code mods**: a `.hmod` whose `mod.wasm` is
+a Horizon SDK guest (manifest `api = "0.2"`). CS Engine runs both guest ABIs:
+
+- **0.1 components** (`crates/horizon-mod-sdk/wit`) — the original sandbox, full
+  capability surface.
+- **0.2 shared modules** (`crates/horizon-mods/src/wasm2`) — the registry's
+  newer builds (AppleSkin+, Better Ping Display, Show the Lyrics…). The engine
+  links the guest against the shared std member it carries
+  (`crates/horizon-mods/wasm-std/`, provenance in `PROVENANCE.md`) and speaks
+  the Wire transport. This host is deliberately a **HUD host**: client/server
+  ticks, `gui_render_post` drawing, and the player list's latency column
+  (`tab_list_latency_width` / `tab_list_latency_draw`). Reads cover the local
+  player (`Host::player`, `Backend::player_food`). A call it does not implement
+  is logged once (`call … is not implemented by this CS Engine host yet`) and
+  answers nothing; a mod that needed the value stops with its own error on the
+  Mods page — never a silent wrong answer. `CS_WASM2_TIMING=1` logs load times.
+
+Both ABIs share the Mods page, the on/off switches and the stopped-with-reason
+row. The first code-mod start compiles the std member once per game run
+(seconds on a phone); every later mod reuses it.
+
 ## Making a content mod
 
 ```sh

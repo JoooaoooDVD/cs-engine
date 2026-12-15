@@ -805,6 +805,18 @@ impl Game<'_> {
         for p in players.iter_mut().filter(|p| faces.contains(&p.uuid)) {
             p.skin = self.face_skin(p.uuid, &p.skin);
         }
+        // A new-ABI mod may own the latency column (Better Ping Display).
+        #[cfg(feature = "mods")]
+        let v2_data = self
+            .mods
+            .mods
+            .v2_wants("tab_list_latency_draw")
+            .then(|| std::sync::Arc::new(self.v2_data()));
+        #[cfg(feature = "mods")]
+        let latency = v2_data.map(|data| super::mod_v2::V2Latency {
+            mods: std::cell::RefCell::new(&mut self.mods.mods),
+            data,
+        });
         let board = &self.score.board;
         let objective = board.display_objective(sb::SLOT_LIST);
         let up = |id: u128| upside_down.contains(&id);
@@ -821,9 +833,17 @@ impl Game<'_> {
                 f64::from(self.settings.text_background_opacity),
             ),
             upside_down: &up,
+            #[cfg(feature = "mods")]
+            latency: latency.as_ref().map(|l| l as &dyn tab_list::LatencyMod),
+            #[cfg(not(feature = "mods"))]
+            latency: None,
         };
         let draws = self.tab_list.layout(&inputs, &self.gui.atlas.font);
         horizon_client::hud_layout::paint(batch, &self.gui.atlas, &draws);
+        #[cfg(feature = "mods")]
+        if latency.is_some() {
+            self.show_mod_output();
+        }
     }
 }
 

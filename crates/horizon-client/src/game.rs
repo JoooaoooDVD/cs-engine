@@ -177,6 +177,7 @@ mod mod_input;
 #[cfg(feature = "mods")]
 mod mod_panel;
 mod mod_render;
+mod mod_v2;
 mod mods;
 mod mod_catalog;
 mod mount_menu;

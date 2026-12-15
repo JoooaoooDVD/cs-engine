@@ -275,6 +275,7 @@ impl Game<'_> {
         self.draw_cs_mic_button(batch);
         if mod_panels {
             self.draw_mod_panels(batch, &mut corners);
+            self.draw_mods_v2(batch);
         }
         self.native_hud(batch, &mut corners);
     }

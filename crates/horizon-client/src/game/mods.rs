@@ -92,7 +92,7 @@ pub(super) struct ModsState {
     screen: Option<ModScreen>,
     /// The HUD font's advances for `render.text-width`, made once.
     #[cfg(feature = "mods")]
-    font_widths: std::sync::Arc<[f32]>,
+    pub(super) font_widths: std::sync::Arc<[f32]>,
     /// Capability `recipes`'s tables, made once a mod reads them.
     #[cfg(feature = "mods")]
     pub(super) recipes: Option<std::sync::Arc<horizon_mods::Recipes>>,
@@ -123,7 +123,7 @@ const MAPPINGS: [(&str, Option<winit::keyboard::KeyCode>); 9] = {
 };
 /// Characters `render.text-width` knows exactly: U+0000 to U+024F.
 #[cfg(feature = "mods")]
-const FONT_CHARS: u32 = 0x250;
+pub(super) const FONT_CHARS: u32 = 0x250;
 
 /// A `ui` mod's own screen, or its settings page from Options > Mods: the
 /// widgets the mod pushed, laid out and drawn with the menus' own widgets.
@@ -165,10 +165,13 @@ impl ModsState {
         }
         false
     }
-    /// Whether a mod draws a HUD panel or a corner panel.
+    /// Whether a mod draws a HUD panel, a corner panel or a new-ABI HUD hook.
     pub(super) fn has_panels(&self) -> bool {
         #[cfg(feature = "mods")]
-        if self.mods.panels().next().is_some() || self.mods.corner_panels().next().is_some() {
+        if self.mods.panels().next().is_some()
+            || self.mods.corner_panels().next().is_some()
+            || self.mods.v2_wants("gui_render_post")
+        {
             return true;
         }
         false
@@ -734,6 +737,7 @@ impl Game<'_> {
         self.mods.mods.set_snapshot(snapshot);
         self.mods.mods.tick(self.ticks);
         self.show_mod_output();
+        self.tick_mods_v2();
     }
     /// Restarts the dev mods rebuilt since the last check, once a second.
     pub(super) fn reload_dev_mods(&mut self) {

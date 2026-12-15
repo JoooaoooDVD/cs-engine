@@ -24,6 +24,10 @@ pub mod sunrise_content;
 pub mod sunrise_registry;
 #[cfg(feature = "runtime")]
 pub mod testing;
+/// The new-ABI host (`api = "0.2"`): dylink groups over the Wire transport,
+/// beside the 0.1 component runtime in `runtime`.
+#[cfg(feature = "runtime")]
+pub mod wasm2;
 
 pub use content::Content;
 pub use manifest::{Capability, Manifest, Package, Side, find};

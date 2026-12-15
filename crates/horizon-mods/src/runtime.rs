@@ -294,6 +294,8 @@ pub struct Entry {
     /// The mod's average time per call of its busiest hook.
     pub cost: Duration,
     run: Option<Running>,
+    /// The new-ABI guest (`api = "0.2"`), instead of a 0.1 component in `run`.
+    v2: Option<crate::wasm2::Guest2>,
     modified: Option<SystemTime>,
 }
 impl Entry {
@@ -443,6 +445,13 @@ pub struct Mods {
     generation: u64,
 }
 
+/// Whether a `mod.wasm` is the newer ABI: a PIC shared module exporting the
+/// Wire boundary (`horizon_layout`/`horizon_hook`) rather than a component.
+fn new_abi(wasm: &[u8]) -> bool {
+    let marker = |m: &[u8]| wasm.windows(m.len()).any(|w| w == m);
+    marker(b"horizon_layout") && marker(b"horizon_hook")
+}
+
 impl Mods {
     /// Changes whenever the running mods (so their commands) change.
     pub fn generation(&self) -> u64 {
@@ -490,18 +499,31 @@ impl Mods {
         reserved: impl Fn(&str) -> bool,
     ) -> Mods {
         let mut mods = Mods::default();
-        for path in paths {
+        // Read everything first: the new-ABI handshake hands every guest the
+        // whole load's inventory (`INIT`), including the content packages.
+        let read: Vec<(&PathBuf, Result<Package, String>)> = paths
+            .iter()
+            .map(|path| (path, Package::read(path)))
+            .collect();
+        let inventory: Vec<crate::wasm2::PackageInfo2> = read
+            .iter()
+            .filter_map(|(_, read)| read.as_ref().ok())
+            .filter(|p| enabled(&p.manifest.id))
+            .map(|p| crate::wasm2::PackageInfo2::of(&p.manifest, p.wasm.as_ref().map(|_| true)))
+            .collect();
+        for (path, read) in &read {
             let modified = modified(path);
             let mut entry = Entry {
-                path: path.clone(),
+                path: (*path).clone(),
                 manifest: None,
                 status: Status::Off,
                 cost: Duration::ZERO,
                 run: None,
+                v2: None,
                 modified,
             };
-            match Package::read(path) {
-                Err(e) => entry.status = Status::Failed(e),
+            match read {
+                Err(e) => entry.status = Status::Failed(e.clone()),
                 Ok(package) => {
                     let on = enabled(&package.manifest.id);
                     entry.manifest = Some(package.manifest.clone());
@@ -511,14 +533,28 @@ impl Mods {
                         // Content is read before the world loads; a mod whose
                         // content is refused stays off, with the reason.
                         let content = crate::Content::read(path, &package.manifest);
-                        entry.status =
-                            match content.and_then(|_| mods.start(path, &package, &reserved)) {
-                                Ok(run) => {
-                                    entry.run = run;
-                                    Status::Running
+                        let v2 = package.wasm.as_deref().filter(|w| new_abi(w));
+                        entry.status = match (content, v2) {
+                            (Err(e), _) => Status::Failed(e),
+                            (Ok(_), Some(wasm)) => {
+                                match mods.start_v2(&package.manifest.id, wasm, &inventory) {
+                                    Ok(guest) => {
+                                        entry.v2 = Some(guest);
+                                        Status::Running
+                                    }
+                                    Err(e) => Status::Failed(e),
                                 }
-                                Err(e) => Status::Failed(e),
-                            };
+                            }
+                            (Ok(_), None) => {
+                                match mods.start(path, package, &reserved) {
+                                    Ok(run) => {
+                                        entry.run = run;
+                                        Status::Running
+                                    }
+                                    Err(e) => Status::Failed(e),
+                                }
+                            }
+                        };
                     }
                 }
             }
@@ -528,6 +564,80 @@ impl Mods {
             mods.entries.push(entry);
         }
         mods
+    }
+
+    /// Links and starts a new-ABI guest against the shared std member.
+    fn start_v2(
+        &mut self,
+        id: &str,
+        wasm: &[u8],
+        inventory: &[crate::wasm2::PackageInfo2],
+    ) -> Result<crate::wasm2::Guest2, String> {
+        if self.entries.iter().any(|e| {
+            (e.run.is_some() || e.v2.is_some())
+                && e.manifest.as_ref().is_some_and(|other| other.id == id)
+        }) {
+            return Err(format!("another running mod already uses id {id}"));
+        }
+        let guest = crate::wasm2::Guest2::start(id, wasm, inventory)?;
+        self.generation += 1;
+        Ok(guest)
+    }
+
+    /// Whether a running new-ABI mod subscribed to `hook`.
+    pub fn v2_wants(&self, hook: &str) -> bool {
+        self.entries.iter().any(|e| {
+            e.status == Status::Running
+                && e.v2.as_ref().is_some_and(|g| g.wants(hook))
+        })
+    }
+
+    /// Runs `hook` on every running new-ABI mod that subscribed to it, each
+    /// with the context `make_cx` builds for its id (`None` skips that mod).
+    /// Answers each mod's id with its reply bytes. A mod that traps stops:
+    /// its row says why and [`Mods::drain`] carries the `Stopped` line, as a
+    /// 0.1 mod's trap does.
+    pub fn v2_invoke(
+        &mut self,
+        hook: &str,
+        input: &[u8],
+        make_cx: &mut dyn FnMut(&str) -> Option<Box<dyn crate::wasm2::Context2>>,
+    ) -> Vec<(String, Vec<u8>)> {
+        let mut answers = Vec::new();
+        for entry in &mut self.entries {
+            if entry.status != Status::Running {
+                continue;
+            }
+            let Some(guest) = &mut entry.v2 else { continue };
+            if !guest.wants(hook) || (hook == "client_setup" && guest.setup_done) {
+                continue;
+            }
+            if hook == "client_setup" {
+                guest.setup_done = true;
+            }
+            let id = entry
+                .manifest
+                .as_ref()
+                .map_or(String::new(), |m| m.id.clone());
+            let Some(cx) = make_cx(&id) else { continue };
+            match guest.invoke(hook, input, cx) {
+                Ok(reply) => answers.push((id, reply)),
+                Err(crate::wasm2::Fault::Refused(why)) => {
+                    log::warn!("Horizon: mod {id} refused {hook}: {why}");
+                }
+                Err(crate::wasm2::Fault::Stopped(why)) => {
+                    let name = entry
+                        .manifest
+                        .as_ref()
+                        .map_or(id.clone(), |m| m.name.clone());
+                    entry.status = Status::Failed(why.clone());
+                    entry.v2 = None;
+                    self.generation += 1;
+                    self.out.push(Output::Stopped { name, reason: why });
+                }
+            }
+        }
+        answers
     }
 
     fn engine(&mut self) -> Result<&(Engine, Linker<State>), String> {
@@ -700,7 +810,7 @@ impl Mods {
 
     /// True when at least one mod runs: the game skips its mod work otherwise.
     pub fn is_running(&self) -> bool {
-        self.entries.iter().any(|e| e.run.is_some())
+        self.entries.iter().any(|e| e.run.is_some() || e.v2.is_some())
     }
     /// True when a server mod runs: the server skips its mod work otherwise.
     pub fn runs_server(&self) -> bool {
@@ -1285,11 +1395,48 @@ impl Mods {
             self.generation += 1;
             self.entries[i].modified = now;
             self.entries[i].run = None;
+            self.entries[i].v2 = None;
             let path = self.entries[i].path.clone();
-            let started = Package::read(&path).and_then(|p| {
+            let read = Package::read(&path);
+            if let Ok(p) = &read {
                 self.entries[i].manifest = Some(p.manifest.clone());
-                self.start(&path, &p, &reserved)
-            });
+            }
+            if let Some(wasm) = read
+                .as_ref()
+                .ok()
+                .and_then(|p| p.wasm.as_deref().filter(|w| new_abi(w)))
+            {
+                let id = self.entries[i]
+                    .manifest
+                    .as_ref()
+                    .map_or_else(|| "?".to_owned(), |m| m.id.clone());
+                // The load's inventory as it stands now (content mods too).
+                let inventory: Vec<_> = self
+                    .entries
+                    .iter()
+                    .filter(|e| e.status != Status::Elsewhere)
+                    .filter_map(|e| {
+                        let m = e.manifest.as_ref()?;
+                        let wasm = (m.id == id || e.run.is_some() || e.v2.is_some()).then_some(true);
+                        Some(crate::wasm2::PackageInfo2::of(m, wasm))
+                    })
+                    .collect();
+                let started = self.start_v2(&id, wasm, &inventory);
+                let entry = &mut self.entries[i];
+                match started {
+                    Ok(guest) => {
+                        log::info!("Horizon: mod {id} reloaded");
+                        entry.v2 = Some(guest);
+                        entry.status = Status::Running;
+                    }
+                    Err(e) => {
+                        log::warn!("Horizon: mod {id} did not reload: {e}");
+                        entry.status = Status::Failed(e);
+                    }
+                }
+                continue;
+            }
+            let started = read.and_then(|p| self.start(&path, &p, &reserved));
             let entry = &mut self.entries[i];
             let id = entry.manifest.as_ref().map_or("?", |m| m.id.as_str());
             match started {

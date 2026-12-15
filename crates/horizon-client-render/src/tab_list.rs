@@ -303,6 +303,25 @@ pub struct TabInputs<'a> {
     /// The player is in the level with an upside-down name
     /// (`AvatarRenderer.isPlayerUpsideDown`).
     pub upside_down: &'a dyn Fn(u128) -> bool,
+    /// A mod's latency column (the new-ABI `tab_list_latency_*` hooks),
+    /// over or instead of the ping bars.
+    pub latency: Option<&'a dyn LatencyMod>,
+}
+
+/// The mod behind [`TabInputs::latency`]. `width` replaces the 13 GUI pixels
+/// vanilla gives every entry's latency column; `draw` paints one player's
+/// slot (`bounds` as `[left, top, right, bottom]`, exclusive edges) and its
+/// bool says vanilla's ping icon stays off for that player — the hook's
+/// `Flow::Cancel`. `None` leaves the bars alone.
+pub trait LatencyMod {
+    fn width(&self, default: i32) -> i32;
+    fn draw(
+        &self,
+        uuid: u128,
+        name: &str,
+        latency: i32,
+        bounds: [i32; 4],
+    ) -> Option<(Vec<GuiDraw>, bool)>;
 }
 
 /// `PlayerTabOverlay`: the header, footer, visibility and heart states.
@@ -396,7 +415,8 @@ impl TabList {
         };
         let sw = i.screen_width;
         let head = if show_head { 9 } else { 0 };
-        let slot_width = (cols * (head + max_name + width_for_score + 13)).min(sw - 50) / cols;
+        let ping_w = i.latency.map_or(13, |l| l.width(13)).clamp(0, sw);
+        let slot_width = (cols * (head + max_name + width_for_score + ping_w)).min(sw - 50) / cols;
         let xxo = sw / 2 - (slot_width * cols + (cols - 1) * 5) / 2;
         let mut yyo = 10;
         let mut max_line = slot_width * cols + (cols - 1) * 5;
@@ -496,13 +516,18 @@ impl TabList {
                     }
                 }
             }
-            out.push(sprite(
-                ping_sprite(p.latency),
-                xo - head + slot_width - 11,
-                yo,
-                10,
-                8,
-            ));
+            let right = xo - head + slot_width;
+            let icon = || sprite(ping_sprite(p.latency), right - 11, yo, 10, 8);
+            match i.latency.and_then(|l| {
+                l.draw(p.uuid, &p.name, p.latency, [right - ping_w, yo, right, yo + 8])
+            }) {
+                Some((draws, true)) => out.extend(draws),
+                Some((draws, false)) => {
+                    out.push(icon());
+                    out.extend(draws);
+                }
+                None => out.push(icon()),
+            }
         }
         if let Some(lines) = &footer {
             yyo += rows * 9 + 1;
