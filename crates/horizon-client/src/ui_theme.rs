@@ -566,44 +566,85 @@ impl<'a> Ui<'a> {
 
 // ---- the boot screen ----
 
-/// The boot screen's palette on the pure black: a white wordmark and dimmed
-/// console lines (the theme's ink is for light pages).
+/// The boot splash's palette on Mojang's loading red: a white wordmark and
+/// dimmed white console lines (the theme's ink is for light pages).
+const BOOT_BG: u32 = color::hex(cs_brand::BOOT_RED, 255);
 const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
-const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
+const BOOT_LOG: u32 = color::hex(0xFFFFFF, 150);
+/// The loading bar's track under the white runner.
+const BOOT_TRACK: u32 = color::hex(0xFFFFFF, 70);
 
-/// The boot screen while the menu is not ready yet: the wordmark centred on
-/// pure black and the console's last lines at the bottom right, as the
-/// terminal prints them.
+/// When the first boot frame was drawn: the loading bar's runner sweeps from
+/// this epoch, so the animation is continuous across frames.
+static BOOT_EPOCH: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// The boot screen while the menu is not ready yet, drawn like Minecraft's
+/// own loading splash: Mojang red, the CS Engine wordmark with its tagline
+/// and a sweeping loading bar centred, the maker's line at the bottom and
+/// the console's last lines at the bottom left, as the terminal prints them.
 pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
-    // Pure black under everything: the frame's panorama (the title artwork
+    // The red under everything: the frame's panorama (the title artwork
     // once the bundle is in) must not leak through.
-    batch.fill(
-        atlas,
-        0.0,
-        0.0,
-        batch.width,
-        batch.height,
-        color::hex(0x000000, 255),
-    );
-    wordmark(atlas, batch);
+    batch.fill(atlas, 0.0, 0.0, batch.width, batch.height, BOOT_BG);
+    let t = BOOT_EPOCH
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32();
+    wordmark(atlas, batch, t);
     draw_boot_log(atlas, batch, logs);
 }
 
-/// The wordmark with its tagline, centred.
-fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
+/// The wordmark, its tagline and the loading bar, centred; the maker's line
+/// at the bottom. `t` is the seconds since the first boot frame: the bar's
+/// runner sweeps a 1.6 s eased ping-pong while the menu loads.
+fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch, t: f32) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 16.0).clamp(DISPLAY, 96.0);
     let small = (size * 0.25).clamp(MICRO, 18.0);
-    let block = size * 1.45 + small * 0.6 + small * 1.5;
+    let bar_h = (size * 0.055).clamp(3.0, 6.0);
+    let bar_gap = small * 1.6;
+    let block = size * 1.45 + small * 0.6 + small * 1.5 + bar_gap + bar_h;
     let top = (ui.h - block) / 2.0;
-    ui.text_centered(Face::SemiBold, size, ui.w / 2.0, top, BOOT_TEXT, "Horizon");
+    ui.text_centered(
+        Face::SemiBold,
+        size,
+        ui.w / 2.0,
+        top,
+        BOOT_TEXT,
+        cs_brand::NAME,
+    );
     ui.text_centered(
         Face::Mono,
         small,
         ui.w / 2.0,
         top + size * 1.45 + small * 0.6,
         BOOT_LOG,
-        "Rust based minecraft client",
+        cs_brand::BOOT_TAGLINE,
+    );
+    // The loading bar: a rounded track with a white runner sweeping it.
+    let bar_y = top + size * 1.45 + small * 0.6 + small * 1.5 + bar_gap;
+    let bar_w = (ui.w * 0.40).clamp(160.0, 420.0);
+    let bar_x = (ui.w - bar_w) / 2.0;
+    let runner = bar_w * 0.30;
+    let ph = (t / 1.6).rem_euclid(2.0);
+    let p = if ph < 1.0 { ph } else { 2.0 - ph };
+    let p = p * p * (3.0 - 2.0 * p);
+    ui.rounded(bar_x, bar_y, bar_w, bar_h, bar_h / 2.0, BOOT_TRACK);
+    ui.rounded(
+        bar_x + (bar_w - runner) * p,
+        bar_y,
+        runner,
+        bar_h,
+        bar_h / 2.0,
+        BOOT_TEXT,
+    );
+    ui.text_centered(
+        Face::Mono,
+        small,
+        ui.w / 2.0,
+        ui.h - 16.0 - small * 1.5,
+        color::with_alpha(BOOT_TEXT, 0.5),
+        cs_brand::TAGLINE,
     );
     ui.finish();
 }
@@ -725,10 +766,10 @@ mod tests {
         let atlas = HudAtlas::boot();
         let mut batch = HudBatch::new([1280, 720]);
         draw_boot(&atlas, &mut batch, &[]);
-        // The first quad is the pure black backdrop over the frame's panorama.
+        // The first quad is the Mojang-red backdrop over the frame's panorama.
         let (w, h) = (batch.width, batch.height);
         let bg = &batch.vertices[..6];
-        assert!(bg.iter().all(|v| v.color == 0xFF00_0000));
+        assert!(bg.iter().all(|v| v.color == BOOT_BG));
         assert!(bg.iter().all(|v| v.pos[0] == 0.0 || v.pos[0] == w));
         assert!(bg.iter().all(|v| v.pos[1] == 0.0 || v.pos[1] == h));
         assert!(
@@ -737,7 +778,7 @@ mod tests {
         );
 
         let mut batch = HudBatch::new([1280, 720]);
-        wordmark(&atlas, &mut batch);
+        wordmark(&atlas, &mut batch, 0.8);
         let (min, max) = batch
             .vertices
             .iter()

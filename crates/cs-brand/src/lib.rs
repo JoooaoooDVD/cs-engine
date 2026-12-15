@@ -16,6 +16,10 @@ pub const SHORT: &str = "CS";
 pub const VENDOR: &str = "Craft Studio";
 /// The line under the name.
 pub const TAGLINE: &str = "Powered by Craft Studio";
+/// The boot splash's line under the name.
+pub const BOOT_TAGLINE: &str = "Crafted in Rust";
+/// The boot splash's backdrop: Mojang's loading red, as `0xRRGGBB`.
+pub const BOOT_RED: u32 = 0xEF323D;
 /// The brand reported where vanilla reports "vanilla" (F3 `(<version>/<brand>)`, server brand).
 pub const BRAND: &str = "cs-engine";
 /// The edition word drawn under the Minecraft logo in place of "JAVA" ("CS EDITION").

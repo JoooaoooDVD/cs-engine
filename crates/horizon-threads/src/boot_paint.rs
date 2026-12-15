@@ -1,11 +1,12 @@
 //! The game window's boot screen before wgpu's first frame: the renderer's
 //! device and pipelines take seconds to build, and winit's window sits white
 //! until a frame is presented. The game's boot design (`ui_theme::draw_boot`:
-//! pure black, the white wordmark, the console's last lines at the bottom
-//! left, wrapping word-wise), painted with GDI and replaced by the wgpu frames
-//! when the renderer starts drawing.
+//! Mojang's loading red, the white CS Engine wordmark with its tagline and a
+//! loading bar, the console's last lines at the bottom left, wrapping
+//! word-wise), painted with GDI and replaced by the wgpu frames when the
+//! renderer starts drawing.
 
-use std::sync::Once;
+use std::sync::{Once, OnceLock};
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows_sys::Win32::Graphics::Gdi::{
@@ -16,19 +17,32 @@ use windows_sys::Win32::Graphics::Gdi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
 
-/// The wordmark on the pure black.
+/// `0xRRGGBB` as GDI's `0x00bbggrr`.
+const fn bgr(c: u32) -> COLORREF {
+    (c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff)
+}
+
+/// The splash's backdrop: Mojang's loading red.
+const BACKDROP: COLORREF = bgr(cs_brand::BOOT_RED);
+/// The wordmark on the red.
 const WORDMARK: COLORREF = 0x00ff_ffff;
-/// The console's lines, `0x9BA1A6` in GDI's `0x00bbggrr`.
-const CONSOLE: COLORREF = 0x00a6_a19b;
+/// The console's lines: dimmed white (GDI has no alpha, so a pale grey).
+const CONSOLE: COLORREF = 0x00e6_e6e6;
+/// The loading bar's track: the red darkened under the white runner.
+const TRACK: COLORREF = bgr(0xb3262e);
+
+/// When the first boot paint ran: the loading bar's runner sweeps from this
+/// epoch, as `ui_theme::draw_boot`'s does.
+static BOOT_EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
 
 /// GDI's font table is global to the process: the bundled faces register once
 /// across every paint.
 static FACES: Once = Once::new();
 
-/// Paints the client area of the window at `hwnd` black, the wordmark centred
-/// and the console's last lines at the bottom left — the same look as the
-/// game's `ui_theme::draw_boot`, which takes over when the renderer presents
-/// its first frame.
+/// Paints the client area of the window at `hwnd` Mojang red, the CS Engine
+/// wordmark and loading bar centred and the console's last lines at the
+/// bottom left — the same look as the game's `ui_theme::draw_boot`, which
+/// takes over when the renderer presents its first frame.
 ///
 /// `semibold` and `mono` are the faces' TTF bytes (`Geist SemiBold`,
 /// `Geist Mono`), which must outlive the process: `AddFontMemResourceEx`
@@ -65,8 +79,8 @@ pub fn paint(hwnd: isize, semibold: &[u8], mono: &[u8], logs: &[String]) {
             (rect.right - rect.left) as f32,
             (rect.bottom - rect.top) as f32,
         );
-        // The pure black clear.
-        let brush = CreateSolidBrush(0);
+        // The Mojang-red clear.
+        let brush = CreateSolidBrush(BACKDROP);
         FillRect(hdc, &rect, brush);
         let _ = DeleteObject(brush);
         // The type scale of the game's `Ui::new`: physical pixels per dp,
@@ -95,15 +109,17 @@ pub fn paint(hwnd: isize, semibold: &[u8], mono: &[u8], logs: &[String]) {
                 name.as_ptr(),
             )
         };
-        // The wordmark with its tagline, centred.
+        // The wordmark with its tagline and the loading bar, centred.
         let small = (size * 0.25).clamp(11.0 * density, 18.0 * density);
-        let block = size * 1.45 + small * 0.6 + small * 1.5;
+        let bar_h = (size * 0.055).clamp(3.0 * density, 6.0 * density);
+        let bar_gap = small * 1.6;
+        let block = size * 1.45 + small * 0.6 + small * 1.5 + bar_gap + bar_h;
         let top = (h - block) / 2.0;
         let mark = face(size as i32, 600, "Geist SemiBold");
         let old_mark = SelectObject(hdc, mark);
         SetBkMode(hdc, TRANSPARENT as i32);
         SetTextColor(hdc, WORDMARK);
-        let text: Vec<u16> = "Horizon".encode_utf16().collect();
+        let text: Vec<u16> = cs_brand::NAME.encode_utf16().collect();
         let mut mark_rect = RECT {
             left: 0,
             top: top as i32,
@@ -120,7 +136,7 @@ pub fn paint(hwnd: isize, semibold: &[u8], mono: &[u8], logs: &[String]) {
         let tagline = face(small as i32, 400, "Geist Mono");
         let old_tagline = SelectObject(hdc, tagline);
         SetTextColor(hdc, CONSOLE);
-        let tagline_text: Vec<u16> = "Rust based minecraft client".encode_utf16().collect();
+        let tagline_text: Vec<u16> = cs_brand::BOOT_TAGLINE.encode_utf16().collect();
         let tagline_top = top + size * 1.45 + small * 0.6;
         let mut tagline_rect = RECT {
             left: 0,
@@ -133,6 +149,54 @@ pub fn paint(hwnd: isize, semibold: &[u8], mono: &[u8], logs: &[String]) {
             tagline_text.as_ptr(),
             tagline_text.len() as i32,
             &mut tagline_rect,
+            DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_VCENTER,
+        );
+        // The loading bar: a darkened track with a white runner sweeping it
+        // on the same 1.6 s eased ping-pong as `ui_theme::wordmark`.
+        let t = BOOT_EPOCH
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f32();
+        let bar_y = tagline_top + small * 1.5 + bar_gap;
+        let bar_w = (w * 0.40).clamp(160.0 * density, 420.0 * density);
+        let bar_x = (w - bar_w) / 2.0;
+        let runner = bar_w * 0.30;
+        let ph = (t / 1.6).rem_euclid(2.0);
+        let p = if ph < 1.0 { ph } else { 2.0 - ph };
+        let p = p * p * (3.0 - 2.0 * p);
+        let track = RECT {
+            left: bar_x as i32,
+            top: bar_y as i32,
+            right: (bar_x + bar_w) as i32,
+            bottom: (bar_y + bar_h) as i32,
+        };
+        let brush = CreateSolidBrush(TRACK);
+        FillRect(hdc, &track, brush);
+        let _ = DeleteObject(brush);
+        let run = RECT {
+            left: (bar_x + (bar_w - runner) * p) as i32,
+            top: bar_y as i32,
+            right: (bar_x + (bar_w - runner) * p + runner) as i32,
+            bottom: (bar_y + bar_h) as i32,
+        };
+        let brush = CreateSolidBrush(WORDMARK);
+        FillRect(hdc, &run, brush);
+        let _ = DeleteObject(brush);
+        // The maker's line at the bottom, centred.
+        SetTextColor(hdc, CONSOLE);
+        let maker: Vec<u16> = cs_brand::TAGLINE.encode_utf16().collect();
+        let maker_top = h - pad - small * 1.5;
+        let mut maker_rect = RECT {
+            left: 0,
+            top: maker_top as i32,
+            right: w as i32,
+            bottom: (maker_top + small * 1.5) as i32,
+        };
+        DrawTextW(
+            hdc,
+            maker.as_ptr(),
+            maker.len() as i32,
+            &mut maker_rect,
             DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_VCENTER,
         );
         // The console's last lines at the bottom left, the newest at the
