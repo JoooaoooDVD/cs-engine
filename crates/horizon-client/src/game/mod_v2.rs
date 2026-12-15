@@ -70,6 +70,21 @@ pub(super) struct V2Data {
     hud_mode: u32,
     creative: bool,
     spectator: bool,
+    /// Whether the player is in-world with no screen/pause overlay blocking input.
+    playing: bool,
+    /// Active language code (e.g. `en_us`).
+    lang: String,
+    /// Running / enabled mod ids for `Host::on`.
+    active_mods: Vec<String>,
+    /// Player-configured (or default) mod key bindings mapped to key codes.
+    mod_keys: std::collections::HashMap<(String, String), winit::keyboard::KeyCode>,
+    /// Local player elytra-gliding state.
+    gliding: bool,
+    /// Local player yaw and pitch for `Backend::entity_rotation`.
+    yaw: f32,
+    pitch: f32,
+    /// GLFW-compatible modifier bitmask (1=shift, 2=ctrl, 4=alt, 8=super).
+    modifiers: u32,
     /// `<profile>/config`, the root of every mod's own config folder.
     config_root: Option<std::path::PathBuf>,
 }
@@ -111,6 +126,60 @@ impl Game<'_> {
             .and_then(|e| e.path.parent())
             .and_then(|p| p.parent())
             .map(|p| p.join("config"));
+        let mut active_mods: Vec<String> = self
+            .mods
+            .mods
+            .entries()
+            .iter()
+            .filter(|e| e.status == horizon_mods::Status::Running)
+            .filter_map(|e| e.manifest.as_ref().map(|m| m.id.clone()))
+            .collect();
+        for id in &self.settings.mods.enabled {
+            if !active_mods.contains(id) {
+                active_mods.push(id.clone());
+            }
+        }
+        let mut mod_keys = std::collections::HashMap::new();
+        for (mod_id, bindings) in &self.settings.mods.keys {
+            for (key_id, key_name) in bindings {
+                if let Some(code) = horizon_client::keybinds::key_code(key_name) {
+                    mod_keys.insert((mod_id.clone(), key_id.clone()), code);
+                }
+            }
+        }
+        if !self
+            .settings
+            .mods
+            .keys
+            .get("zoom")
+            .is_some_and(|m| m.contains_key("zoom"))
+        {
+            mod_keys.insert(
+                ("zoom".to_owned(), "zoom".to_owned()),
+                winit::keyboard::KeyCode::KeyZ,
+            );
+        }
+        let mut modifiers = 0u32;
+        if self.keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+            || self.keys.contains(&winit::keyboard::KeyCode::ShiftRight)
+        {
+            modifiers |= 1;
+        }
+        if self.keys.contains(&winit::keyboard::KeyCode::ControlLeft)
+            || self.keys.contains(&winit::keyboard::KeyCode::ControlRight)
+        {
+            modifiers |= 2;
+        }
+        if self.keys.contains(&winit::keyboard::KeyCode::AltLeft)
+            || self.keys.contains(&winit::keyboard::KeyCode::AltRight)
+        {
+            modifiers |= 4;
+        }
+        if self.keys.contains(&winit::keyboard::KeyCode::SuperLeft)
+            || self.keys.contains(&winit::keyboard::KeyCode::SuperRight)
+        {
+            modifiers |= 8;
+        }
         V2Data {
             gui: self.gui_size().into(),
             eid: self.remote.as_ref().map_or(1, |r| r.entity_id as u32),
@@ -121,6 +190,16 @@ impl Game<'_> {
             hud_mode: u32::from(self.ui.hide_gui),
             creative: self.creative,
             spectator: self.player.as_ref().is_some_and(|p| p.spectator),
+            playing: self.screen == super::Screen::Playing
+                && !self.pause_menu
+                && self.title.is_none(),
+            lang: horizon_client::lang::code(),
+            active_mods,
+            mod_keys,
+            gliding: self.player.as_ref().is_some_and(|p| p.fall_flying),
+            yaw: self.yaw,
+            pitch: self.pitch,
+            modifiers,
             config_root,
             font_widths: self.mods.font_widths.clone(),
             uuid,
@@ -709,6 +788,33 @@ impl Context2 for V2Ctx {
                 w.bool(code.is_some_and(|k| self.data.keys_down.contains(&k)));
                 Some(true)
             }
+            "ClientHost::is_down" => {
+                let mod_id = r.str().ok()?;
+                let id = r.str().ok()?;
+                let down = self
+                    .data
+                    .mod_keys
+                    .get(&(mod_id.to_owned(), id.to_owned()))
+                    .is_some_and(|k| self.data.keys_down.contains(k));
+                w.bool(down);
+                Some(true)
+            }
+            "ClientHost::playing" => {
+                w.bool(self.data.playing);
+                Some(true)
+            }
+            "ClientHost::mod_screen" => {
+                w.u8(0);
+                Some(true)
+            }
+            "ClientHost::modifiers" => {
+                w.u32(self.data.modifiers);
+                Some(true)
+            }
+            "ClientHost::camera" => {
+                w.u8(0);
+                Some(true)
+            }
             "ClientHost::is_paused" => {
                 w.bool(self.data.paused);
                 Some(true)
@@ -737,6 +843,53 @@ impl Context2 for V2Ctx {
             // latencies from the tab list itself.
             "ClientSession::client_server" => {
                 w.u8(0);
+                Some(true)
+            }
+            "ClientSession::client_language" => {
+                w.u8(1);
+                w.str(&self.data.lang);
+                Some(true)
+            }
+            "Host::on" => {
+                let mod_id = r.str().ok()?;
+                w.bool(self.data.active_mods.iter().any(|id| id == mod_id));
+                Some(true)
+            }
+            "Backend::living_equipment" => {
+                let _epoch = r.u64().ok()?;
+                let _id = r.u32().ok()?;
+                let _slot = r.u32().ok()?;
+                w.u8(0);
+                Some(true)
+            }
+            "Backend::player_inventory" => {
+                let _epoch = r.u64().ok()?;
+                let _id = r.u32().ok()?;
+                let _uuid = r.u128().ok()?;
+                w.u8(0);
+                Some(true)
+            }
+            "Backend::living_is_gliding" => {
+                let _epoch = r.u64().ok()?;
+                let id = r.u32().ok()?;
+                if id == self.data.eid {
+                    w.u8(1);
+                    w.bool(self.data.gliding);
+                } else {
+                    w.u8(0);
+                }
+                Some(true)
+            }
+            "Backend::entity_rotation" => {
+                let _epoch = r.u64().ok()?;
+                let id = r.u32().ok()?;
+                if id == self.data.eid {
+                    w.u8(1);
+                    w.f32(self.data.yaw);
+                    w.f32(self.data.pitch);
+                } else {
+                    w.u8(0);
+                }
                 Some(true)
             }
             // The held-item preview reads an empty hand until StackIds and

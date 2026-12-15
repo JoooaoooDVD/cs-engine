@@ -843,8 +843,20 @@ impl Game<'_> {
                     let line = format!("Mod {name} stopped: {reason}");
                     if self.options.dedicated.is_some() {
                         super::dedicated::log("WARN", &line);
+                    } else {
+                        log::warn!("{line}");
                     }
-                    Text::literal(line).with_color(text::RED)
+                    let summary = reason
+                        .lines()
+                        .map(str::trim)
+                        .find(|l| {
+                            !l.is_empty()
+                                && !l.starts_with("/horizon/")
+                                && !l.starts_with("(horizon_hook:")
+                                && !l.contains("<wasm function")
+                        })
+                        .unwrap_or("runtime error (see diagnostic.log)");
+                    Text::literal(format!("Mod {name} stopped: {summary}")).with_color(text::RED)
                 }
                 server @ (Output::Tell { .. }
                 | Output::Broadcast { .. }

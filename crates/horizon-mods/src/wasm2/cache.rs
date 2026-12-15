@@ -78,7 +78,7 @@ pub(crate) fn module(
         return Module::new(engine, wasm).map_err(|e| format!("{e:#}"));
     };
     let name = format!(
-        "{}-{}.cwasm",
+        "v2-{}-{}.cwasm",
         engine_part(engine)?,
         hex(&Sha256::digest(wasm))
     );
@@ -127,8 +127,10 @@ fn load(_engine: &Engine, _path: &Path) -> Option<Module> {
 
 /// Writes via a temporary and rename, so a crash never leaves half an entry.
 fn store(module: &Module, root: &Path, path: &Path) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let Ok(bytes) = module.serialize() else { return };
-    let tmp = root.join(format!(".tmp-{}", std::process::id()));
+    let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = root.join(format!(".tmp-{}-{seq}", std::process::id()));
     if std::fs::write(&tmp, &bytes).is_err() {
         return;
     }
