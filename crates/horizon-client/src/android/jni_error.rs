@@ -24,6 +24,7 @@ fn take_exception_trace(env: &mut JNIEnv<'_>) -> Option<String> {
     if throwable.is_null() {
         return None;
     }
+    let throwable_obj = JObject::from(throwable);
     let trace = env
         .with_local_frame(8, |env| -> jni::errors::Result<Option<String>> {
             let trace_obj = env
@@ -31,7 +32,7 @@ fn take_exception_trace(env: &mut JNIEnv<'_>) -> Option<String> {
                     "android/util/Log",
                     "getStackTraceString",
                     "(Ljava/lang/Throwable;)Ljava/lang/String;",
-                    &[JValue::Object(throwable.as_ref())],
+                    &[JValue::Object(&throwable_obj)],
                 )?
                 .l()?;
             if !trace_obj.is_null() {
@@ -42,7 +43,7 @@ fn take_exception_trace(env: &mut JNIEnv<'_>) -> Option<String> {
             }
             let str_obj = env
                 .call_method(
-                    throwable.as_ref(),
+                    &throwable_obj,
                     "toString",
                     "()Ljava/lang/String;",
                     &[],
@@ -58,6 +59,6 @@ fn take_exception_trace(env: &mut JNIEnv<'_>) -> Option<String> {
             let _ = env.exception_clear();
             None
         });
-    let _ = env.delete_local_ref(JObject::from(throwable));
+    let _ = env.delete_local_ref(throwable_obj);
     trace
 }
