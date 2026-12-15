@@ -9,7 +9,22 @@ use horizon_client::hud::HudBatch;
 #[cfg(not(feature = "mods"))]
 impl Game<'_> {
     pub(super) fn tick_mods_v2(&mut self) {}
-    pub(super) fn draw_mods_v2(&mut self, _batch: &mut HudBatch) {}
+    pub(super) fn draw_mods_v2(
+        &mut self,
+        _batch: &mut HudBatch,
+        _corners: &mut horizon_client::extras_hud::Corners,
+    ) {
+    }
+    pub(super) fn v2_layer_pre(&mut self, _: &str, _: &mut HudBatch, _: &mut bool) {}
+    pub(super) fn v2_layer_post(&mut self, _: &str, _: &mut HudBatch) {}
+    pub(super) fn v2_health_hud(
+        &mut self,
+        _: &horizon_client::hud_layout::HealthInputs,
+        _: i32,
+        _: i32,
+        _: &mut Option<Vec<horizon_client::hud_layout::GuiDraw>>,
+    ) {
+    }
 }
 
 #[cfg(feature = "mods")]
@@ -37,6 +52,25 @@ pub(super) struct V2Data {
     exhaustion: f32,
     /// The survival food row shows (`HealthHud` draws it without a mount).
     food_bar: bool,
+    /// F3 takes the top-left corner.
+    debug: bool,
+    /// The listed players: uuid, profile name, game mode, latency ms.
+    tab: Vec<(u128, String, i32, i32)>,
+    /// The local player's network entity id (1 while singleplayer).
+    eid: u32,
+    /// The profile's option values, for `setting_*` reads.
+    settings: Arc<horizon_client::options_file::OptionsFile>,
+    /// Pressed keys and the bindings that name them, for `is_key_down`.
+    keys_down: Arc<std::collections::HashSet<winit::keyboard::KeyCode>>,
+    binds: Arc<horizon_client::keybinds::KeyBinds>,
+    /// Whether a pause screen holds the game.
+    paused: bool,
+    /// F1: 0 all visible, 1 HUD hidden (`HudMode`).
+    hud_mode: u32,
+    creative: bool,
+    spectator: bool,
+    /// `<profile>/config`, the root of every mod's own config folder.
+    config_root: Option<std::path::PathBuf>,
 }
 
 #[cfg(feature = "mods")]
@@ -52,17 +86,52 @@ impl Game<'_> {
             .player
             .as_ref()
             .map(|p| (p.health.food.food, p.health.food.saturation, p.health.food.exhaustion));
+        let uuid = self
+            .level
+            .player_uuid
+            .map_or(0, |u| u.iter().fold(0u128, |a, &w| (a << 32) | u128::from(w as u32)));
+        let tab = match self.remote_tab_players() {
+            Some((players, _, _)) => players,
+            None => {
+                let mut me = horizon_client::tab_list::TabPlayer::new(
+                    uuid,
+                    super::chat::PLAYER_NAME,
+                );
+                me.game_mode = self.mode_id();
+                let guests = self.lan.as_ref().map_or(&[][..], |h| &h.hub.guests);
+                super::scoreboard::local_tab_players(me, guests)
+            }
+        };
+        let config_root = self
+            .mods
+            .mods
+            .entries()
+            .first()
+            .and_then(|e| e.path.parent())
+            .and_then(|p| p.parent())
+            .map(|p| p.join("config"));
         V2Data {
             gui: self.gui_size().into(),
+            eid: self.remote.as_ref().map_or(1, |r| r.entity_id as u32),
+            settings: Arc::new(self.settings.file.clone()),
+            keys_down: Arc::new(self.keys.clone()),
+            binds: Arc::new(self.settings.keys.clone()),
+            paused: self.pause_menu,
+            hud_mode: u32::from(self.ui.hide_gui),
+            creative: self.creative,
+            spectator: self.player.as_ref().is_some_and(|p| p.spectator),
+            config_root,
             font_widths: self.mods.font_widths.clone(),
-            uuid: self
-                .level
-                .player_uuid
-                .map_or(0, |u| u.iter().fold(0u128, |a, &w| (a << 32) | u128::from(w as u32))),
+            uuid,
             food: food.map_or(0, |f| f.0),
             saturation: food.map_or(0.0, |f| f.1),
             exhaustion: food.map_or(0.0, |f| f.2),
             food_bar: food.is_some() && !self.creative,
+            debug: self.debug,
+            tab: horizon_client::tab_list::sorted_players(&tab, &self.score.board)
+                .into_iter()
+                .map(|p| (p.uuid, p.name.clone(), p.game_mode, p.latency))
+                .collect(),
         }
     }
 
@@ -84,18 +153,146 @@ impl Game<'_> {
         self.show_mod_output();
     }
 
-    /// `gui_render_post`, over the HUD and the 0.1 mods' panels.
-    pub(super) fn draw_mods_v2(&mut self, batch: &mut HudBatch) {
-        if !self.mods.mods.v2_wants("gui_render_post") {
+    /// `render_gui_post`, over the HUD and the 0.1 mods' panels: the mod
+    /// places boxes in the corners and draws them; its reservations stack.
+    pub(super) fn draw_mods_v2(
+        &mut self,
+        batch: &mut HudBatch,
+        corners: &mut horizon_client::extras_hud::Corners,
+    ) {
+        if !self.mods.mods.v2_wants("render_gui_post") {
             return;
         }
         let data = Arc::new(self.v2_data());
-        let input = [0u8, 1]; // gui_hidden, focused
+        let mut input = Writer::default();
+        for v in corners.wire() {
+            input.f32(v);
+        }
         let mut painted = Vec::new();
         let answers = self
             .mods
             .mods
-            .v2_invoke("gui_render_post", &input, &mut |id| {
+            .v2_invoke("render_gui_post", &input.0, &mut |id| {
+                let ctx = V2Ctx::new(id, &data);
+                painted.push(ctx.ops.clone());
+                Some(Box::new(ctx))
+            });
+        for (_, reply) in &answers {
+            let mut r = Reader::new(reply);
+            if let (Ok(_w), Ok(_h)) = (r.f32(), r.f32()) {
+                let used = [r.f32(), r.f32(), r.f32(), r.f32()];
+                if let [Ok(a), Ok(b), Ok(c), Ok(d)] = used {
+                    corners.reserve_used([a, b, c, d]);
+                }
+            }
+        }
+        for ops in painted {
+            self.paint_v2(batch, &ops.borrow());
+        }
+        self.show_mod_output();
+    }
+
+    /// `gui_layer_pre` around a vanilla HUD layer: the mod draws below it or
+    /// cancels it. The ops land on the batch before the layer draws.
+    pub(super) fn v2_layer_pre(
+        &mut self,
+        layer: &str,
+        batch: &mut HudBatch,
+        canceled: &mut bool,
+    ) {
+        if !self.mods.mods.v2_wants("gui_layer_pre") {
+            return;
+        }
+        let data = Arc::new(self.v2_data());
+        let mut input = Writer::default();
+        input.str(layer);
+        input.bool(*canceled);
+        let mut painted = Vec::new();
+        let answers = self
+            .mods
+            .mods
+            .v2_invoke("gui_layer_pre", &input.0, &mut |id| {
+                let ctx = V2Ctx::new(id, &data);
+                painted.push(ctx.ops.clone());
+                Some(Box::new(ctx))
+            });
+        for (_, reply) in &answers {
+            let mut r = Reader::new(reply);
+            let flow = r.u32().unwrap_or(0);
+            *canceled |= flow == 1 || r.u8().unwrap_or(0) == 1;
+        }
+        for ops in painted {
+            self.paint_v2(batch, &ops.borrow());
+        }
+        self.show_mod_output();
+    }
+
+    /// `health_hud`: the mod may answer every row (armour, hearts, food,
+    /// air) instead of the game — AppleSkin's saturation overlay.
+    pub(super) fn v2_health_hud(
+        &mut self,
+        inputs: &horizon_client::hud_layout::HealthInputs,
+        wi: i32,
+        hi: i32,
+        out: &mut Option<Vec<horizon_client::hud_layout::GuiDraw>>,
+    ) {
+        if !self.mods.mods.v2_wants("health_hud") {
+            return;
+        }
+        let data = Arc::new(self.v2_data());
+        let mut w = Writer::default();
+        horizon_mods::wasm2::wire::HealthInputs2 {
+            tick: inputs.tick,
+            millis: inputs.millis,
+            health: inputs.health,
+            max_health: inputs.max_health,
+            absorption: inputs.absorption,
+            armor: inputs.armor,
+            food: inputs.food,
+            saturation: inputs.saturation,
+            kind: inputs.kind as u32,
+            regeneration: inputs.regeneration,
+            hunger: inputs.hunger,
+            hardcore: inputs.hardcore,
+            damage_cooldown: inputs.damage_cooldown,
+            air: inputs.air,
+            max_air: inputs.max_air,
+            under_water: inputs.under_water,
+            vehicle_hearts: inputs.vehicle_hearts,
+        }
+        .put(&mut w);
+        w.i32(wi);
+        w.i32(hi);
+        let answers = self.mods.mods.v2_invoke("health_hud", &w.0, &mut |id| {
+            Some(Box::new(V2Ctx::new(id, &data)))
+        });
+        for (_, reply) in answers {
+            match super::mod_v2_draw::replacement(&mut Reader::new(&reply)) {
+                Ok(Some(draws)) => {
+                    *out = Some(draws);
+                    break;
+                }
+                Ok(None) => {}
+                Err(e) => log::warn!("Horizon: a mod's health_hud draws did not read: {e}"),
+            }
+        }
+        self.show_mod_output();
+    }
+
+    /// `gui_layer_post`: the mod draws above the layer (Better Ping's ms
+    /// over the player list).
+    pub(super) fn v2_layer_post(&mut self, layer: &str, batch: &mut HudBatch) {
+        if !self.mods.mods.v2_wants("gui_layer_post") {
+            return;
+        }
+        let data = Arc::new(self.v2_data());
+        let mut input = Writer::default();
+        input.str(layer);
+        let mut painted = Vec::new();
+        let answers = self
+            .mods
+            .mods
+            .v2_invoke("gui_layer_post", &input.0, &mut |id| {
                 let ctx = V2Ctx::new(id, &data);
                 painted.push(ctx.ops.clone());
                 Some(Box::new(ctx))
@@ -157,6 +354,35 @@ impl Game<'_> {
                     super::mod_render::argb(top),
                     super::mod_render::argb(bottom),
                 ),
+                DrawOp::Sprite {
+                    ref name,
+                    src,
+                    dst,
+                    tint,
+                } => {
+                    // The src sub-rectangle in sprite pixels, stretched into
+                    // dst; a name the atlas lacks draws nothing.
+                    if let Some(mut rect) = atlas.sprites.get(name.as_str()).copied() {
+                        let (sw, sh) = (rect.w as f32, rect.h as f32);
+                        if src[2] > 0.0 && src[3] > 0.0 && sw > 0.0 && sh > 0.0 {
+                            let (us, vs) = (rect.u1 - rect.u0, rect.v1 - rect.v0);
+                            let (u0, v0) =
+                                (rect.u0 + us * src[0] / sw, rect.v0 + vs * src[1] / sh);
+                            rect.u0 = u0;
+                            rect.v0 = v0;
+                            rect.u1 = u0 + us * src[2] / sw;
+                            rect.v1 = v0 + vs * src[3] / sh;
+                        }
+                        batch.rect_uv(
+                            tx + dst[0],
+                            ty + dst[1],
+                            dst[2],
+                            dst[3],
+                            rect,
+                            tint.unwrap_or(u32::MAX),
+                        );
+                    }
+                }
                 DrawOp::PushClip(rect) => {
                     clips.push((
                         batch.vertices.len(),
@@ -243,7 +469,7 @@ impl Context2 for V2Ctx {
     }
     fn read(&mut self, key: &str, r: &mut Reader<'_>, w: &mut Writer) -> Option<bool> {
         match key {
-            "Host::player" | "ClientHost::player" => {
+            "Host::player" | "ClientHost::player" | "ClientHost::local_player" => {
                 // By uuid, or the no-argument local-player read.
                 let uuid = if r.rest_is_empty() {
                     self.data.uuid
@@ -253,7 +479,7 @@ impl Context2 for V2Ctx {
                 if uuid == self.data.uuid && uuid != 0 {
                     w.u8(1);
                     w.u64(0); // world epoch
-                    w.u32(0); // entity id: the refs are compared by uuid
+                    w.u32(self.data.eid);
                     w.u128(uuid);
                 } else {
                     w.u8(0);
@@ -300,7 +526,166 @@ impl Context2 for V2Ctx {
                 }
                 Some(true)
             }
-            _ => None,
+            // Mods poll their own click ids every tick; this host has no
+            // mod-owned widgets yet, so nothing is ever consumed.
+            "ClientHost::consume_click" => {
+                w.bool(false);
+                Some(true)
+            }
+            // F3 owns the top-left corner; the rest are free.
+            "ClientHost::native_corner_shown" => {
+                let corner = r.u32().ok()?;
+                w.bool(!(corner == 0 && self.data.debug));
+                Some(true)
+            }
+            // The listed players (`getPlayerInfos` order); header and
+            // footer stay empty until the Text table carries styling.
+            "ClientSession::client_tab_list" => {
+                w.u8(1);
+                w.list(self.data.tab.len());
+                for (uuid, name, mode, latency) in &self.data.tab {
+                    w.str(name);
+                    w.u128(*uuid);
+                    w.u32(*mode as u32);
+                    w.i32(*latency);
+                    horizon_mods::wasm2::wire::put_text_literal(w, name);
+                }
+                w.u8(0); // header
+                w.u8(0); // footer
+                Some(true)
+            }
+            // The vanilla option values, read from the profile's options;
+            // an absent key stays absent so the mod keeps its own default.
+            "ClientHost::setting_bool"
+            | "ClientHost::setting_choice"
+            | "ClientHost::setting_f64"
+            | "ClientHost::setting_color" => {
+                use horizon_client::options_file::V;
+                let name = r.str().ok()?;
+                let value = self.data.settings.get(name);
+                match key {
+                    "ClientHost::setting_bool" => match value {
+                        Some(V::Bool(b)) => {
+                            w.u8(1);
+                            w.bool(*b);
+                        }
+                        _ => w.u8(0),
+                    },
+                    "ClientHost::setting_f64" => match value {
+                        Some(V::Double(d)) => {
+                            w.u8(1);
+                            w.f64(*d);
+                        }
+                        Some(V::Int(i)) => {
+                            w.u8(1);
+                            w.f64(f64::from(*i));
+                        }
+                        _ => w.u8(0),
+                    },
+                    // choice / colour: the stored non-negative index or ARGB.
+                    _ => match value {
+                        Some(V::Int(i)) if *i >= 0 => {
+                            w.u8(1);
+                            w.u32(*i as u32);
+                        }
+                        _ => w.u8(0),
+                    },
+                }
+                Some(true)
+            }
+            // Wall-clock milliseconds, as the host's clock reads them.
+            "ClientHost::millis" => {
+                let millis = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                w.u64(millis);
+                Some(true)
+            }
+            // The local player is the one living entity these reads name.
+            // An `EntityRef` is the 12-byte (epoch, id) pair, no uuid.
+            "Host::living" => {
+                let _epoch = r.u64().ok()?;
+                let id = r.u32().ok()?;
+                if id == self.data.eid {
+                    w.u8(1);
+                    w.u64(0);
+                    w.u32(id);
+                } else {
+                    w.u8(0);
+                }
+                Some(true)
+            }
+            // The held keys by their vanilla binding names (`key.playerlist`).
+            "ClientHost::is_key_down" => {
+                let name = r.str().ok()?;
+                let code = horizon_client::keybinds::key_code(self.data.binds.get(name));
+                w.bool(code.is_some_and(|k| self.data.keys_down.contains(&k)));
+                Some(true)
+            }
+            "ClientHost::is_paused" => {
+                w.bool(self.data.paused);
+                Some(true)
+            }
+            "ClientHost::hud_mode" => {
+                w.u32(self.data.hud_mode);
+                Some(true)
+            }
+            "Backend::player_is_creative" | "Backend::player_is_spectator" => {
+                let _epoch = r.u64().ok()?;
+                let _id = r.u32().ok()?;
+                let uuid = r.u128().ok()?;
+                if uuid == self.data.uuid && uuid != 0 {
+                    w.u8(1);
+                    w.bool(if key.ends_with("creative") {
+                        self.data.creative
+                    } else {
+                        self.data.spectator
+                    });
+                } else {
+                    w.u8(0);
+                }
+                Some(true)
+            }
+            // No server banner carried yet; the ping column reads its
+            // latencies from the tab list itself.
+            "ClientSession::client_server" => {
+                w.u8(0);
+                Some(true)
+            }
+            // The held-item preview reads an empty hand until StackIds and
+            // item components travel; the food row itself is unaffected.
+            "Backend::living_hand_item" => {
+                let _epoch = r.u64().ok()?;
+                let _id = r.u32().ok()?;
+                let _hand = r.u32().ok()?;
+                w.u8(0);
+                Some(true)
+            }
+            // No mod-owned key bindings yet: Ok(None), the vanilla
+            // "unbound" answer the UI already understands.
+            "ClientHost::mapping" => {
+                w.u8(0);
+                w.u8(0);
+                Some(true)
+            }
+            // No translations or extra-settings screen here; the mod falls
+            // back to its own strings and an empty list.
+            "ClientHost::translate" => {
+                w.u8(0);
+                Some(true)
+            }
+            "ClientHost::official_extra_settings" => {
+                w.list(0);
+                Some(true)
+            }
+            _ => {
+                if let Some(root) = &self.data.config_root
+                    && let Some(ok) = super::mod_v2_files::serve(key, &self.id, root, r, w)
+                {
+                    return Some(ok);
+                }
+                None
+            }
         }
     }
 }
@@ -419,6 +804,28 @@ fn ops_to_gui(ops: &[DrawOp]) -> Vec<GuiDraw> {
                     x1: (tx + rect[0] + rect[2]) as i32,
                     y1: (ty + rect[1] + rect[3]) as i32,
                     color: argb,
+                });
+            }
+            DrawOp::Sprite {
+                ref name,
+                src,
+                dst,
+                tint,
+            } => {
+                out.push(GuiDraw::Sprite {
+                    sprite: std::borrow::Cow::Owned(name.clone()),
+                    x: (tx + dst[0]) as i32,
+                    y: (ty + dst[1]) as i32,
+                    w: dst[2] as i32,
+                    h: dst[3] as i32,
+                    region: Some([
+                        src[0] as i32,
+                        src[1] as i32,
+                        src[2] as i32,
+                        src[3] as i32,
+                    ]),
+                    color: tint.unwrap_or(u32::MAX),
+                    blend: horizon_client::hud_layout::Blend::Textured,
                 });
             }
             DrawOp::PushTranslation(x, y) => {

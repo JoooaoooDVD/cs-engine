@@ -178,6 +178,8 @@ mod mod_input;
 mod mod_panel;
 mod mod_render;
 mod mod_v2;
+mod mod_v2_draw;
+mod mod_v2_files;
 mod mods;
 mod mod_catalog;
 mod mount_menu;
@@ -7717,8 +7719,14 @@ impl Game<'_> {
                     u32::MAX,
                 );
             }
+            // The new-ABI mods' player-health layer: below it, or instead.
+            let mut health_layer_canceled = false;
+            if !self.creative && !spectator {
+                self.v2_layer_pre("minecraft:player_health", &mut batch, &mut health_layer_canceled);
+            }
             if !self.creative
                 && !spectator
+                && !health_layer_canceled
                 && let Some(p) = &mut self.player
             {
                 if !contextual_canceled {
@@ -7774,7 +7782,9 @@ impl Game<'_> {
                 // that answers draws every row instead.
                 let mut native_health_hud = None;
                 self.native_health_hud(&inputs, wi, hi, &mut native_health_hud);
-                let draws = match native_health_hud {
+                let mut v2_health = None;
+                self.v2_health_hud(&inputs, wi, hi, &mut v2_health);
+                let draws = match native_health_hud.or(v2_health) {
                     Some(draws) => draws,
                     None => self.health_hud.layout(&inputs, wi, hi),
                 };
@@ -7797,6 +7807,9 @@ impl Game<'_> {
                         .play_on(players, "ui.hud.bubble_pop", Some(at), volume, pitch);
                     self.audio.capture = capture;
                 }
+            }
+            if !self.creative && !spectator {
+                self.v2_layer_post("minecraft:player_health", &mut batch);
             }
             if contextual == ContextualBar::Locator && !contextual_canceled {
                 let draws = self.locator_bar_draws(wi, hi);

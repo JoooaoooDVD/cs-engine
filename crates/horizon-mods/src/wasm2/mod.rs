@@ -18,21 +18,26 @@
 //! its panic arrives over `HOST_LOG` and the mod stops with that reason on
 //! the Mods page — never a silent wrong answer.
 
+mod cache;
 pub mod link;
 mod calls;
 pub mod wire;
 
 use link::{Group, Member};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use wasmtime::{Caller, Config, Engine, Func, Memory, Module, Store};
 use wire::{Reader, Writer};
 
-/// The one engine and compiled std every guest shares. A failed build (out
-/// of memory, an unsupported device) is remembered, not retried per mod.
-static SHARED: OnceLock<Result<(Engine, Module), String>> = OnceLock::new();
+/// The one engine every guest shares. A failed build (out of memory, an
+/// unsupported device) is remembered, not retried per mod.
+static SHARED: OnceLock<Result<Engine, String>> = OnceLock::new();
+/// The compiled std for the cache root in use, so mods after the first (and
+/// runs after the first, with a disk cache) skip its compile.
+static STD_CACHED: Mutex<Option<(Option<PathBuf>, Module)>> = Mutex::new(None);
 
-fn shared() -> Result<(Engine, Module), String> {
+fn shared() -> Result<Engine, String> {
     SHARED
         .get_or_init(|| {
             let mut config = Config::new();
@@ -40,17 +45,44 @@ fn shared() -> Result<(Engine, Module), String> {
             // Threads and shared memory are compiled out of this wasmtime
             // (the crate enables no `threads` feature), so a guest that wants
             // them is refused at compile — upstream's config refuses them too.
-            let engine = Engine::new(&config).map_err(|e| format!("{e:#}"))?;
-            let t = std::time::Instant::now();
-            let module = Module::new(&engine, STD_WASM).map_err(|e| format!("std member: {e:#}"))?;
-            if std::env::var_os("CS_WASM2_TIMING").is_some() {
-                eprintln!("wasm2: std compiled in {:?}", t.elapsed());
-            }
-            Ok((engine, module))
+            Engine::new(&config).map_err(|e| format!("{e:#}"))
         })
-        .as_ref()
-        .map(|(e, m)| (e.clone(), m.clone()))
-        .map_err(String::clone)
+        .clone()
+}
+
+/// The cache root for a load: `CS_WASM2_CACHE` wins (a private directory the
+/// player or a test picked), else the profile folder beside the mods.
+fn cache_root(parent: Option<&Path>) -> Option<PathBuf> {
+    let parent = std::env::var_os("CS_WASM2_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| parent.map(Path::to_path_buf))?;
+    match cache::root(&parent) {
+        Ok(root) => Some(root),
+        Err(why) => {
+            static WARNED: OnceLock<()> = OnceLock::new();
+            WARNED.get_or_init(|| {
+                log::info!("wasm2: compiled-module cache off: {why}");
+            });
+            None
+        }
+    }
+}
+
+/// The std member, compiled once per root (in memory, or from the disk cache).
+fn std_module(engine: &Engine, root: Option<&Path>) -> Result<Module, String> {
+    let mut slot = STD_CACHED.lock().map_err(|_| "std cache poisoned")?;
+    if let Some((held, module)) = slot.as_ref()
+        && held.as_deref() == root
+    {
+        return Ok(module.clone());
+    }
+    let t = std::time::Instant::now();
+    let module = cache::module(engine, root, STD_WASM).map_err(|e| format!("std member: {e}"))?;
+    if std::env::var_os("CS_WASM2_TIMING").is_some() {
+        eprintln!("wasm2: std ready in {:?} (cache: {root:?})", t.elapsed());
+    }
+    *slot = Some((root.map(Path::to_path_buf), module.clone()));
+    Ok(module)
 }
 
 /// The shared std member, built by upstream's `cargo horizon-mod wasm-std`
@@ -84,6 +116,14 @@ pub enum DrawOp {
         rect: [f32; 4],
         top: u32,
         bottom: u32,
+    },
+    /// Part `src` of sprite `name` (sprite pixels) stretched into `dst`
+    /// (GUI pixels), tinted `0xAARRGGBB` when given.
+    Sprite {
+        name: String,
+        src: [f32; 4],
+        dst: [f32; 4],
+        tint: Option<u32>,
     },
     PushClip([f32; 4]),
     PopClip,
@@ -289,21 +329,26 @@ impl Guest2 {
     /// An engine configured as upstream runs its guests: core modules only,
     /// fuel-bounded, no threads and no shared memory.
     pub fn engine() -> Result<Engine, String> {
-        Ok(shared()?.0)
+        shared()
     }
 
     /// Links the mod against the shared std and runs the load handshake:
     /// layout (recorded), `CALLS`, `subscribed`, `INIT`, constructors after.
-    /// One engine and one compiled std serve every guest (compiling std per
-    /// mod would pay its minute twice over on a phone).
+    /// One engine and one compiled std serve every guest; `cache_parent`
+    /// (the profile folder) lets a private disk cache skip compiles on
+    /// later runs — a guest's first compile costs about a minute on a phone.
     pub fn start(
         id: &str,
         wasm: &[u8],
         inventory: &[PackageInfo2],
+        cache_parent: Option<&Path>,
     ) -> Result<Self, String> {
-        let (engine, std) = shared()?;
+        let engine = shared()?;
         let timing = std::env::var_os("CS_WASM2_TIMING").is_some();
         let t0 = std::time::Instant::now();
+        let root = cache_root(cache_parent);
+        let std = std_module(&engine, root.as_deref())?;
+        let module = cache::module(&engine, root.as_deref(), wasm)?;
         let memory_slot: Arc<Mutex<Option<Memory>>> = Arc::new(Mutex::new(None));
         let mut store = Store::new(
             &engine,
@@ -324,12 +369,12 @@ impl Guest2 {
             Member {
                 name: "libstd.so",
                 module: STD_WASM,
-                compiled: Some(std.clone()),
+                compiled: Some(std),
             },
             Member {
                 name: &member_name,
                 module: wasm,
-                compiled: None,
+                compiled: Some(module),
             },
         ];
         let mut group = Group::link_with(store, &members, |store, module, name| {

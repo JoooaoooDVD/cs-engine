@@ -22,6 +22,24 @@ impl Corners {
             self.used[i] = self.used[i].max(height);
         }
     }
+    /// The wire form new-ABI hooks read: size, then each corner's used edge.
+    pub fn wire(&self) -> [f32; 6] {
+        [
+            self.width,
+            self.height,
+            self.used[0],
+            self.used[1],
+            self.used[2],
+            self.used[3],
+        ]
+    }
+    /// A hook's corner reservations, merged with what the corner holds (a
+    /// mod stacks its boxes, it does not unreserve the game's own).
+    pub fn reserve_used(&mut self, used: [f32; 4]) {
+        for (held, more) in self.used.iter_mut().zip(used) {
+            *held = held.max(more);
+        }
+    }
     /// `top_right` reserves the status effect icons' rows.
     pub fn new(width: f32, height: f32, top_right: f32) -> Self {
         Self {

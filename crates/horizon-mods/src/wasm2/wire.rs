@@ -104,6 +104,9 @@ impl<'a> Reader<'a> {
             t => Err(WireError::Tag(u32::from(t))),
         }
     }
+    pub fn i16(&mut self) -> Result<i16, WireError> {
+        Ok(i16::from_le_bytes(self.take(2)?.try_into().unwrap()))
+    }
     pub fn u32(&mut self) -> Result<u32, WireError> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
@@ -150,6 +153,69 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// A `Text` component holding one plain literal, as the flat node table
+/// (`wire/text_tree.rs` upstream): one root node, `Literal` content, no
+/// style overrides, empty `Compound` metadata on the style and the node.
+pub fn put_text_literal(w: &mut Writer, text: &str) {
+    w.list(1); // nodes
+    w.u8(0); // parent: None (root)
+    w.u32(0); // relation: Child
+    w.u32(0); // content: Literal
+    w.str(text);
+    for _ in 0..11 {
+        w.u8(0); // style: every Option None
+    }
+    w.u32(10); // style metadata: Tag::Compound
+    w.list(0);
+    w.u32(10); // node metadata: Tag::Compound
+    w.list(0);
+}
+
+/// The `health_hud` hook's inputs — the game's `HealthInputs` in the
+/// vocabulary's field order (`client/hud_layout.rs` upstream).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HealthInputs2 {
+    pub tick: i32,
+    pub millis: i64,
+    pub health: f32,
+    pub max_health: f32,
+    pub absorption: f32,
+    pub armor: i32,
+    pub food: i32,
+    pub saturation: f32,
+    pub kind: u32,
+    pub regeneration: bool,
+    pub hunger: bool,
+    pub hardcore: bool,
+    pub damage_cooldown: bool,
+    pub air: i32,
+    pub max_air: i32,
+    pub under_water: bool,
+    pub vehicle_hearts: i32,
+}
+
+impl HealthInputs2 {
+    pub fn put(&self, w: &mut Writer) {
+        w.i32(self.tick);
+        w.i64(self.millis);
+        w.f32(self.health);
+        w.f32(self.max_health);
+        w.f32(self.absorption);
+        w.i32(self.armor);
+        w.i32(self.food);
+        w.f32(self.saturation);
+        w.u32(self.kind);
+        w.bool(self.regeneration);
+        w.bool(self.hunger);
+        w.bool(self.hardcore);
+        w.bool(self.damage_cooldown);
+        w.i32(self.air);
+        w.i32(self.max_air);
+        w.bool(self.under_water);
+        w.i32(self.vehicle_hearts);
+    }
+}
+
 /// The transport's reserved call ids (`protocol!` upstream). `RELEASE`
 /// (0xFFFFFF01) releases a whole group; dropping the store does that here.
 pub(crate) const INIT: u32 = 0xFFFF_FF00;
@@ -184,6 +250,20 @@ mod tests {
         assert_eq!(hook_id("tab_list_latency_draw"), 0x0473_06E5);
         assert_eq!(hook_id("tab_list_latency_width"), 0x271B_48A9);
         assert_eq!(hook_id("client_tick_pre"), 0x1239_65DE);
+    }
+
+    #[test]
+    fn a_literal_text_is_one_styled_node() {
+        let mut w = Writer::default();
+        put_text_literal(&mut w, "hi");
+        // count, root, relation+content tags, the string, 11 Nones, two
+        // empty compounds: 4+1+4+4+6+11+8+8 bytes.
+        assert_eq!(w.0.len(), 46);
+        assert_eq!(&w.0[..5], &[1, 0, 0, 0, 0]);
+        assert_eq!(&w.0[13..19], &[2, 0, 0, 0, b'h', b'i']);
+        assert!(w.0[19..30].iter().all(|b| *b == 0));
+        assert_eq!(&w.0[30..34], &10u32.to_le_bytes());
+        assert_eq!(&w.0[38..42], &10u32.to_le_bytes());
     }
 
     #[test]

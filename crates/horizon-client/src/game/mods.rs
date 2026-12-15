@@ -170,7 +170,7 @@ impl ModsState {
         #[cfg(feature = "mods")]
         if self.mods.panels().next().is_some()
             || self.mods.corner_panels().next().is_some()
-            || self.mods.v2_wants("gui_render_post")
+            || self.mods.v2_wants("render_gui_post")
         {
             return true;
         }

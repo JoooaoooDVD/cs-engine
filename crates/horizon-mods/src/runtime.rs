@@ -499,6 +499,12 @@ impl Mods {
         reserved: impl Fn(&str) -> bool,
     ) -> Mods {
         let mut mods = Mods::default();
+        // The profile folder (the mods folder's parent) hosts the private
+        // compiled-module cache, when the filesystem makes it private.
+        let cache_parent = paths
+            .first()
+            .and_then(|p| p.parent())
+            .and_then(|p| p.parent());
         // Read everything first: the new-ABI handshake hands every guest the
         // whole load's inventory (`INIT`), including the content packages.
         let read: Vec<(&PathBuf, Result<Package, String>)> = paths
@@ -537,7 +543,7 @@ impl Mods {
                         entry.status = match (content, v2) {
                             (Err(e), _) => Status::Failed(e),
                             (Ok(_), Some(wasm)) => {
-                                match mods.start_v2(&package.manifest.id, wasm, &inventory) {
+                                match mods.start_v2(&package.manifest.id, wasm, &inventory, cache_parent) {
                                     Ok(guest) => {
                                         entry.v2 = Some(guest);
                                         Status::Running
@@ -572,6 +578,7 @@ impl Mods {
         id: &str,
         wasm: &[u8],
         inventory: &[crate::wasm2::PackageInfo2],
+        cache_parent: Option<&Path>,
     ) -> Result<crate::wasm2::Guest2, String> {
         if self.entries.iter().any(|e| {
             (e.run.is_some() || e.v2.is_some())
@@ -579,7 +586,7 @@ impl Mods {
         }) {
             return Err(format!("another running mod already uses id {id}"));
         }
-        let guest = crate::wasm2::Guest2::start(id, wasm, inventory)?;
+        let guest = crate::wasm2::Guest2::start(id, wasm, inventory, cache_parent)?;
         self.generation += 1;
         Ok(guest)
     }
@@ -1421,7 +1428,8 @@ impl Mods {
                         Some(crate::wasm2::PackageInfo2::of(m, wasm))
                     })
                     .collect();
-                let started = self.start_v2(&id, wasm, &inventory);
+                let cache_parent = path.parent().and_then(|p| p.parent());
+                let started = self.start_v2(&id, wasm, &inventory, cache_parent);
                 let entry = &mut self.entries[i];
                 match started {
                     Ok(guest) => {

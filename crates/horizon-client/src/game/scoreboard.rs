@@ -796,6 +796,12 @@ impl Game<'_> {
         if !shown {
             return;
         }
+        let mut layer_canceled = false;
+        self.v2_layer_pre("minecraft:tab_list", batch, &mut layer_canceled);
+        if layer_canceled {
+            self.v2_layer_post("minecraft:tab_list", batch);
+            return;
+        }
         // The faces of the players the list shows.
         let faces: std::collections::HashSet<u128> =
             tab_list::sorted_players(&players, &self.score.board)
@@ -841,14 +847,21 @@ impl Game<'_> {
         let draws = self.tab_list.layout(&inputs, &self.gui.atlas.font);
         horizon_client::hud_layout::paint(batch, &self.gui.atlas, &draws);
         #[cfg(feature = "mods")]
-        if latency.is_some() {
+        let had_latency = latency.is_some();
+        // The bridge's borrow of the mods ends before the layer hook, which
+        // needs the mods again.
+        #[cfg(feature = "mods")]
+        drop(latency);
+        self.v2_layer_post("minecraft:tab_list", batch);
+        #[cfg(feature = "mods")]
+        if had_latency {
             self.show_mod_output();
         }
     }
 }
 
 /// The host and guests that have entered the world, rebuilt from live state.
-fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
+pub(super) fn local_tab_players(me: TabPlayer, guests: &[Guest]) -> Vec<TabPlayer> {
     let mut players = vec![me];
     players.extend(guests.iter().filter(|g| g.placed).map(|g| {
         let mut player = TabPlayer::new(g.uuid, &g.name);
