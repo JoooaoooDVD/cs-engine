@@ -144,8 +144,8 @@ fn intent_extra(app: &AndroidApp, key: &str) -> Option<String> {
     match result {
         Ok(value) => value,
         Err(error) => {
-            let _ = env.exception_clear();
-            log::warn!("cs_launch intent: {error}");
+            let detail = crate::jni_error::describe_and_clear(&mut env, error);
+            log::warn!("cs_launch intent: {detail}");
             None
         }
     }

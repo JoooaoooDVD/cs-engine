@@ -16816,6 +16816,11 @@ impl ApplicationHandler for Game<'_> {
             crate::game::exit_app(event_loop);
             return;
         }
+        #[cfg(target_os = "android")]
+        if self.renderer.as_ref().is_some_and(|r| r.suspended) {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
         if let Some(w) = &self.window {
             if self.options.offscreen {
                 // Offscreen frames don't wait for the window to be drawn: an
@@ -18552,6 +18557,8 @@ fn start_game<'a>(
     if game.options.benchmark.is_none() {
         game.mods.dev = game.options.dev_mods.clone();
         game.start_moved_extras();
+        #[cfg(target_os = "android")]
+        crate::diagnostics::heartbeat("handoff_mods", || serde_json::json!({}));
         game.start_mods();
     }
     game.start_agent_control()?;
@@ -19038,6 +19045,10 @@ impl Loading {
         let gui = self.gui.take().ok_or("missing menu bundle")?;
         let window = self.window.clone().ok_or("window closed")?;
         let renderer_at = Instant::now();
+        #[cfg(target_os = "android")]
+        crate::diagnostics::heartbeat("handoff_renderer", || {
+            serde_json::json!({"prepared": self.prepared_renderer.is_some()})
+        });
         let renderer = if let Some(mut renderer) = self.prepared_renderer.take() {
             renderer
                 .activate_replacement(self.renderer.as_mut().ok_or("missing loading renderer")?)?;
@@ -19070,6 +19081,8 @@ impl Loading {
             self.started.elapsed().as_millis()
         );
         let renderer_ms = renderer_at.elapsed().as_millis();
+        #[cfg(target_os = "android")]
+        crate::diagnostics::heartbeat("handoff_audio", || serde_json::json!({}));
         // Audio is created on the main thread, after the core is ready.
         let audio = if !options.execution_role.is_client() {
             Audio::silent(&options.resources)
@@ -19087,6 +19100,8 @@ impl Loading {
         // The game borrows its shared resources for the process's lifetime,
         // like the single copy an integrated server would share.
         let res: &'static Arc<Resources> = Box::leak(Box::new(loaded.resources));
+        #[cfg(target_os = "android")]
+        crate::diagnostics::heartbeat("handoff_start_game", || serde_json::json!({}));
         let game_at = Instant::now();
         let Some(mut game) = start_game(
             res,
@@ -19211,6 +19226,8 @@ impl ApplicationHandler for App {
         match step {
             Step::Waiting => {}
             Step::Ready(game) => {
+                #[cfg(target_os = "android")]
+                crate::diagnostics::heartbeat("handoff_ready", || serde_json::json!({}));
                 #[cfg(target_os = "android")]
                 horizon_client::android_runtime::host_discard_input();
                 *self = App::Ready(game);

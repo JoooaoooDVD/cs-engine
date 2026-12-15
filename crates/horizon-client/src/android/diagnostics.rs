@@ -26,6 +26,7 @@ struct State {
     sender: mpsc::SyncSender<Event>,
     session: Value,
     heartbeat: Instant,
+    dir: PathBuf,
 }
 enum Event {
     Log(String),
@@ -91,7 +92,9 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
         "version":crate::backend::VERSION,"source_commit":option_env!("HORIZON_ANDROID_BUILD_COMMIT"),
         "source_dirty":option_env!("HORIZON_ANDROID_BUILD_DIRTY"),"abi":std::env::consts::ARCH,
         "phase":"native_start","clean_exit":false,"device":device});
+    crate::native_crash::set_phase("native_start");
     atomic_json(&dir.join("current-session.json"), &session)?;
+    let session_dir = dir.clone();
     let (sender, receiver) = mpsc::sync_channel(128);
     std::thread::Builder::new()
         .name("Local diagnostics".into())
@@ -136,6 +139,7 @@ pub fn initialize(home: &Path, device: Value) -> io::Result<()> {
         sender,
         session,
         heartbeat: Instant::now(),
+        dir: session_dir,
     });
     Ok(())
 }
@@ -185,13 +189,15 @@ fn memory() -> Value {
 /// Frame-safe heartbeat: a busy diagnostic state skips this update rather than
 /// making rendering wait. Memory collection and disk writes happen off-thread.
 pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
+    crate::native_crash::set_phase(phase);
     let mut guard = match STATE.try_lock() {
         Ok(guard) => guard,
         Err(std::sync::TryLockError::WouldBlock) => return,
         Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
     };
     if let Some(state) = guard.as_mut() {
-        if state.session["phase"] == phase && state.heartbeat.elapsed() < Duration::from_secs(5) {
+        let phase_changed = state.session["phase"] != phase;
+        if !phase_changed && state.heartbeat.elapsed() < Duration::from_secs(5) {
             return;
         }
         state.heartbeat = Instant::now();
@@ -199,6 +205,9 @@ pub fn heartbeat(phase: &str, context: impl FnOnce() -> Value) {
         state.session["updated_ms"] = timestamp().into();
         state.session["dropped_log_lines"] = DROPPED_LOGS.load(Ordering::Relaxed).into();
         state.session["context"] = context();
+        if phase_changed {
+            let _ = atomic_json(&state.dir.join("current-session.json"), &state.session);
+        }
         let _ = state.sender.try_send(Event::Session(state.session.clone()));
     }
 }
@@ -325,6 +334,8 @@ pub fn export(home: &Path) -> Result<PathBuf, String> {
                                 "android-exits.json"
                                     | "current-session.json"
                                     | "previous-session.json"
+                                    | "last-native-crash.txt"
+                                    | "previous-native-crash.txt"
                                     | "last-rust-panic.txt"
                                     | "previous-error.txt"
                             ))

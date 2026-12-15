@@ -4,13 +4,13 @@ use jni::{
     JNIEnv, JavaVM,
     objects::{GlobalRef, JObject, JValue},
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, sync::Mutex};
+static VIBRATOR: Mutex<Option<Option<GlobalRef>>> = Mutex::new(None);
+static PAD_VIBRATOR: Mutex<Option<GlobalRef>> = Mutex::new(None);
 thread_local! {
     static EDIT: RefCell<Option<String>> = const { RefCell::new(None) };
     static MULTILINE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static VIBRATOR: RefCell<Option<Option<GlobalRef>>> = const { RefCell::new(None) };
     static VIBRATING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static PAD_VIBRATOR: RefCell<Option<GlobalRef>> = const { RefCell::new(None) };
     static PAD_HAPTIC_DEVICE: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
 }
 
@@ -28,37 +28,35 @@ fn with_vibrator(f: impl FnOnce(&mut JNIEnv<'_>, &JObject<'_>) -> jni::errors::R
             return;
         };
         let result = env.with_local_frame(16, |env| -> jni::errors::Result<()> {
-            VIBRATOR.with(|cache| {
-                let mut cache = cache.borrow_mut();
-                if cache.is_none() {
-                    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-                    let name = JObject::from(env.new_string("vibrator")?);
-                    let service = env
-                        .call_method(
-                            &activity,
-                            "getSystemService",
-                            "(Ljava/lang/String;)Ljava/lang/Object;",
-                            &[JValue::Object(&name)],
-                        )?
-                        .l()?;
-                    let supported = !service.is_null()
-                        && env.call_method(&service, "hasVibrator", "()Z", &[])?.z()?;
-                    *cache = Some(if supported {
-                        Some(env.new_global_ref(service)?)
-                    } else {
-                        None
-                    });
-                }
-                if let Some(service) = cache.as_ref().and_then(|s| s.as_ref()) {
-                    f(env, service.as_obj())?;
-                }
-                Ok(())
-            })
+            let mut cache = VIBRATOR.lock().unwrap_or_else(|e| e.into_inner());
+            if cache.is_none() {
+                let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+                let name = JObject::from(env.new_string("vibrator")?);
+                let service = env
+                    .call_method(
+                        &activity,
+                        "getSystemService",
+                        "(Ljava/lang/String;)Ljava/lang/Object;",
+                        &[JValue::Object(&name)],
+                    )?
+                    .l()?;
+                let supported = !service.is_null()
+                    && env.call_method(&service, "hasVibrator", "()Z", &[])?.z()?;
+                *cache = Some(if supported {
+                    Some(env.new_global_ref(service)?)
+                } else {
+                    None
+                });
+            }
+            if let Some(service) = cache.as_ref().and_then(|s| s.as_ref()) {
+                f(env, service.as_obj())?;
+            }
+            Ok(())
         });
         if let Err(error) = result {
             // A device without a vibrator must not leave a pending Java exception.
-            let _ = env.exception_clear();
-            log::warn!("Android haptics: {error}");
+            let detail = crate::jni_error::describe_and_clear(&mut env, error);
+            log::warn!("Android haptics: {detail}");
         }
     });
 }
@@ -104,13 +102,21 @@ pub fn cancel_vibration() {
 }
 
 fn cancel_gamepad_vibration() {
-    let vibrator = PAD_VIBRATOR.with(|v| v.borrow_mut().take());
-    if let Some(vibrator) = vibrator {
-        with_context(|env, _| {
-            env.call_method(vibrator.as_obj(), "cancel", "()V", &[])?;
-            Ok(())
-        });
+    let has = PAD_VIBRATOR
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some();
+    if !has {
+        return;
     }
+    with_context(|env, _| {
+        if let Some(vibrator) = PAD_VIBRATOR.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let res = env.call_method(vibrator.as_obj(), "cancel", "()V", &[]);
+            drop(vibrator);
+            res?;
+        }
+        Ok(())
+    });
 }
 
 /// Use the vibrator advertised by the active InputDevice, never an unrelated pad.
@@ -161,7 +167,7 @@ fn vibrate_gamepad(pulse: horizon_client::gamepad::Pulse, amplitude: i32) -> boo
                 env.call_method(&manager, "vibrate", "(Landroid/os/CombinedVibration;)V",
                     &[JValue::Object(&combined)])?;
                 let reference = env.new_global_ref(&manager)?;
-                PAD_VIBRATOR.with(|v| *v.borrow_mut() = Some(reference));
+                *PAD_VIBRATOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference);
                 return Ok(true);
             }
         }
@@ -192,7 +198,7 @@ fn vibrate_gamepad(pulse: horizon_client::gamepad::Pulse, amplitude: i32) -> boo
             &[JValue::Object(&effect)],
         )?;
         let reference = env.new_global_ref(&vibrator)?;
-        PAD_VIBRATOR.with(|v| *v.borrow_mut() = Some(reference));
+        *PAD_VIBRATOR.lock().unwrap_or_else(|e| e.into_inner()) = Some(reference);
         Ok(true)
     })
     .unwrap_or(false)
@@ -213,8 +219,8 @@ pub(crate) fn with_context<R>(
         match result {
             Ok(value) => Some(value),
             Err(error) => {
-                let _ = env.exception_clear();
-                log::warn!("Android platform: {error}");
+                let detail = crate::jni_error::describe_and_clear(&mut env, error);
+                log::warn!("Android platform: {detail}");
                 None
             }
         }
@@ -469,6 +475,8 @@ pub fn active() -> bool {
 
 pub fn finish() {
     with_context(|env, activity| {
+        drop(VIBRATOR.lock().unwrap_or_else(|e| e.into_inner()).take());
+        drop(PAD_VIBRATOR.lock().unwrap_or_else(|e| e.into_inner()).take());
         env.call_method(activity, "finish", "()V", &[])?;
         Ok(())
     });
@@ -653,10 +661,7 @@ pub fn open_login_url(url: &str) -> Result<(), String> {
             )?;
             Ok(())
         })
-        .map_err(|e| {
-            let _ = env.exception_clear();
-            e.to_string()
-        })
+        .map_err(|e| crate::jni_error::describe_and_clear(&mut env, e))
     })
 }
 

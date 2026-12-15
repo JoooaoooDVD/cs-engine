@@ -167,6 +167,10 @@ pub fn collect(home: &Path) {
     for (source, name) in [
         (home.join("logs/latest.log"), "previous-run.log"),
         (home.join("android-error.txt"), "previous-error.txt"),
+        (
+            dir.join("last-native-crash.txt"),
+            "previous-native-crash.txt",
+        ),
     ] {
         if let Ok(data) = crate::diagnostics::tail(&source, 256 * 1024) {
             let _ = std::fs::write(dir.join(name), data);
@@ -197,8 +201,24 @@ pub fn collect(home: &Path) {
     let _ = std::fs::write(dir.join("android-exits.json"), json!({"schema":2,"collection_status":"pending","collected_at_ms":crate::diagnostics::timestamp()}).to_string());
     let output = dir.clone();
     let spawn = std::thread::Builder::new().name("Android exit history".into()).spawn(move || {
-        let result = vm.attach_current_thread().and_then(|mut env| env.with_local_frame(32,|env|query(env,activity.as_obj(),&dir)));
-        let report = result.unwrap_or_else(|e|json!({"schema":2,"collection_status":"failed","error":e.to_string(),"exits":[]}));
+        let report = match vm.attach_current_thread() {
+            Ok(mut env) => {
+                let res = env.with_local_frame(32, |env| query(env, activity.as_obj(), &dir));
+                // Drop the GlobalRef while this thread is still attached to the JVM.
+                drop(activity);
+                match res {
+                    Ok(report) => report,
+                    Err(error) => {
+                        let detail = crate::jni_error::describe_and_clear(&mut env, error);
+                        json!({"schema":2,"collection_status":"failed","error":detail,"exits":[]})
+                    }
+                }
+            }
+            Err(error) => {
+                std::mem::forget(activity);
+                json!({"schema":2,"collection_status":"failed","error":error.to_string(),"exits":[]})
+            }
+        };
         if let Ok(bytes)=serde_json::to_vec_pretty(&report) { let _=std::fs::write(dir.join("android-exits.json"),bytes); }
         if let Ok(entries)=std::fs::read_dir(&dir) {
             let mut files:Vec<_>=entries.flatten().filter(|e|e.file_name().to_string_lossy().starts_with("exit-")&&e.path().extension().is_some_and(|s|s=="trace")).collect();
@@ -215,20 +235,34 @@ pub fn collect(home: &Path) {
     }
 }
 pub fn install(home: &Path) {
+    crate::native_crash::install(home);
     collect(home);
+    let home_dir = home.to_path_buf();
     let dir = home.join("performance");
     let old = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let trace = std::backtrace::Backtrace::force_capture();
         // Panic hooks may run immediately before abort: do not depend on the async writer.
         if let Ok(mut file) = std::fs::File::create(dir.join("last-rust-panic.txt")) {
             let _ = write!(
                 file,
-                "panic_timestamp_ms: {}\n{info}\n{}",
+                "panic_timestamp_ms: {}\n{info}\n{trace}",
                 crate::diagnostics::timestamp(),
-                std::backtrace::Backtrace::force_capture()
             );
             let _ = file.sync_all();
         }
+        let message = format!("Rust panic: {info}");
+        let _ = std::fs::write(home_dir.join("android-error.txt"), &message);
+        let exit_body = json!({
+            "ok": false,
+            "clean_exit": false,
+            "panic": true,
+            "error": message,
+            "engine": crate::backend::VERSION,
+            "cs_engine": cs_brand::full_version(crate::backend::VERSION),
+            "minecraft": horizon_core::VANILLA_VERSION,
+        });
+        let _ = std::fs::write(home_dir.join("cs-exit.json"), exit_body.to_string());
         old(info);
     }));
 }

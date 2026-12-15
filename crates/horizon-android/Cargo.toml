@@ -73,6 +73,9 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", default-features = false, features = ["std", "time", "fs"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"
+
 [features]
 default = ["mods", "audio"]
 audio = ["horizon-client/audio"]

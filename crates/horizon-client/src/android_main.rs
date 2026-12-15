@@ -46,6 +46,10 @@ mod documents;
 mod exit_reports;
 #[path = "android/gallery.rs"]
 mod gallery;
+#[path = "android/jni_error.rs"]
+mod jni_error;
+#[path = "android/native_crash.rs"]
+mod native_crash;
 #[path = "android/native_ime.rs"]
 mod native_ime;
 #[path = "android/performance.rs"]
@@ -131,7 +135,7 @@ fn android_on_create(state: &winit::platform::android::activity::OnCreateState<'
     if let Err(error) =
         unsafe { native_ime::initialize(state.vm_as_ptr().cast(), state.activity_as_ptr().cast()) }
     {
-        log::error!("Android system keyboard initialization: {error}");
+        log::warn!("Android system keyboard initialization (non-fatal): {error}");
     }
 }
 use winit::{

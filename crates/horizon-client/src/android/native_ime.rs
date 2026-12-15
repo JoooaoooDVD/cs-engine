@@ -72,58 +72,80 @@ pub unsafe fn initialize(
     }
     let vm = unsafe { JavaVM::from_raw(vm) }.map_err(|e| e.to_string())?;
     let mut env = vm.attach_current_thread().map_err(|e| e.to_string())?;
-    let (edit, input, native, activity) = env
-        .with_local_frame(32, |env| -> jni::errors::Result<_> {
-            let activity = unsafe { JObject::from_raw(activity) };
-            crate::document_bridge::register(env, &activity, crate::documents::document_result)?;
-            let content = env
-                .call_method(
-                    &activity,
-                    "findViewById",
-                    "(I)Landroid/view/View;",
-                    &[JValue::Int(0x01020002)],
-                )?
-                .l()?;
-            // NativeActivity's first content child owns the native input queue.
-            let native = env
-                .call_method(
-                    &content,
-                    "getChildAt",
-                    "(I)Landroid/view/View;",
-                    &[JValue::Int(0)],
-                )?
-                .l()?;
-            let edit = env.new_object(
-                "android/widget/EditText",
-                "(Landroid/content/Context;)V",
-                &[JValue::Object(&activity)],
-            )?;
-            env.call_method(&edit, "setInputType", "(I)V", &[JValue::Int(0x20001)])?;
-            env.call_method(&edit, "setImeOptions", "(I)V", &[JValue::Int(0x12000000)])?;
-            env.call_method(&edit, "setAlpha", "(F)V", &[JValue::Float(0.0)])?;
-            env.call_method(&edit, "setSaveEnabled", "(Z)V", &[JValue::Bool(0)])?;
-            env.call_method(&edit, "setFocusableInTouchMode", "(Z)V", &[JValue::Bool(1)])?;
-            env.call_method(&edit, "setFocusable", "(Z)V", &[JValue::Bool(0)])?;
-            let params = env.new_object(
-                "android/view/ViewGroup$LayoutParams",
-                "(II)V",
-                &[JValue::Int(1), JValue::Int(1)],
-            )?;
-            env.call_method(
+    let mut reg_error: Option<String> = None;
+    let init_result = env.with_local_frame(32, |env| -> jni::errors::Result<_> {
+        let activity = unsafe { JObject::from_raw(activity) };
+        if let Err(err) =
+            crate::document_bridge::register(env, &activity, crate::documents::document_result)
+        {
+            // Host launcher activities (e.g. CS Launcher's CsEngineGameActivity) own document
+            // picking themselves and do not declare nativeDocumentResult; never block IME setup.
+            reg_error = Some(crate::jni_error::describe_and_clear(env, err));
+        }
+        let content = env
+            .call_method(
                 &activity,
-                "addContentView",
-                "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
-                &[JValue::Object(&edit), JValue::Object(&params)],
-            )?;
-            let service = JObject::from(env.new_string("input_method")?);
-            let input = env
-                .call_method(
-                    &activity,
-                    "getSystemService",
-                    "(Ljava/lang/String;)Ljava/lang/Object;",
-                    &[JValue::Object(&service)],
-                )?
-                .l()?;
+                "findViewById",
+                "(I)Landroid/view/View;",
+                &[JValue::Int(0x01020002)],
+            )?
+            .l()?;
+        // NativeActivity's first content child owns the native input queue; fall back safely
+        // to the content view or decor view if a host wrapper changed child ordering.
+        let mut native = if !content.is_null() {
+            env.call_method(
+                &content,
+                "getChildAt",
+                "(I)Landroid/view/View;",
+                &[JValue::Int(0)],
+            )?
+            .l()?
+        } else {
+            JObject::null()
+        };
+        if native.is_null() {
+            native = if !content.is_null() {
+                content
+            } else {
+                let window = env
+                    .call_method(&activity, "getWindow", "()Landroid/view/Window;", &[])?
+                    .l()?;
+                env.call_method(&window, "getDecorView", "()Landroid/view/View;", &[])?
+                    .l()?
+            };
+        }
+        let edit = env.new_object(
+            "android/widget/EditText",
+            "(Landroid/content/Context;)V",
+            &[JValue::Object(&activity)],
+        )?;
+        env.call_method(&edit, "setInputType", "(I)V", &[JValue::Int(0x20001)])?;
+        env.call_method(&edit, "setImeOptions", "(I)V", &[JValue::Int(0x12000000)])?;
+        env.call_method(&edit, "setAlpha", "(F)V", &[JValue::Float(0.0)])?;
+        env.call_method(&edit, "setSaveEnabled", "(Z)V", &[JValue::Bool(0)])?;
+        env.call_method(&edit, "setFocusableInTouchMode", "(Z)V", &[JValue::Bool(1)])?;
+        env.call_method(&edit, "setFocusable", "(Z)V", &[JValue::Bool(0)])?;
+        let params = env.new_object(
+            "android/view/ViewGroup$LayoutParams",
+            "(II)V",
+            &[JValue::Int(1), JValue::Int(1)],
+        )?;
+        env.call_method(
+            &activity,
+            "addContentView",
+            "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+            &[JValue::Object(&edit), JValue::Object(&params)],
+        )?;
+        let service = JObject::from(env.new_string("input_method")?);
+        let input = env
+            .call_method(
+                &activity,
+                "getSystemService",
+                "(Ljava/lang/String;)Ljava/lang/Object;",
+                &[JValue::Object(&service)],
+            )?
+            .l()?;
+        if !native.is_null() {
             env.call_method(
                 &native,
                 "setFocusableInTouchMode",
@@ -131,17 +153,19 @@ pub unsafe fn initialize(
                 &[JValue::Bool(1)],
             )?;
             env.call_method(&native, "requestFocus", "()Z", &[])?;
-            Ok((
-                env.new_global_ref(edit)?,
-                env.new_global_ref(input)?,
-                env.new_global_ref(native)?,
-                env.new_global_ref(activity)?,
-            ))
-        })
-        .map_err(|e| {
-            let _ = env.exception_clear();
-            e.to_string()
-        })?;
+        }
+        Ok((
+            env.new_global_ref(edit)?,
+            env.new_global_ref(input)?,
+            env.new_global_ref(native)?,
+            env.new_global_ref(activity)?,
+        ))
+    });
+    if let Some(detail) = reg_error {
+        log::debug!("Optional nativeDocumentResult bridge skipped: {detail}");
+    }
+    let (edit, input, native, activity) =
+        init_result.map_err(|e| crate::jni_error::describe_and_clear(&mut env, e))?;
     drop(env);
     let (reader, writer) = UnixStream::pair().map_err(|e| e.to_string())?;
     reader.set_nonblocking(true).map_err(|e| e.to_string())?;
@@ -321,8 +345,8 @@ impl Ui {
                 self.avoid_cutout.store(avoid, Ordering::Release);
                 self.immersive.store(immersive, Ordering::Release);
                 if let Err(error) = self.apply_screen(env, immersive) {
-                    let _ = env.exception_clear();
-                    log::warn!("Android screen preferences: {error}");
+                    let detail = crate::jni_error::describe_and_clear(env, error);
+                    log::warn!("Android screen preferences: {detail}");
                 }
                 self.enqueue(Command::Bounds);
             }
@@ -365,8 +389,8 @@ impl Ui {
                     Ok(())
                 })();
                 if let Err(error) = result {
-                    let _ = env.exception_clear();
-                    log::warn!("Document picker: {error}");
+                    let detail = crate::jni_error::describe_and_clear(env, error);
+                    log::warn!("Document picker: {detail}");
                     crate::documents::picker_failed("No Android document picker is available");
                 }
             }
@@ -626,8 +650,8 @@ fn callback_inner(ui: &Ui) -> i32 {
         Ok(mut env) => {
             for c in commands {
                 if let Err(e) = env.with_local_frame(16, |env| ui.apply(env, c)) {
-                    let _ = env.exception_clear();
-                    log::error!("IME command: {e}");
+                    let detail = crate::jni_error::describe_and_clear(&mut env, e);
+                    log::error!("IME command: {detail}");
                     ui.failed.store(true, Ordering::Release);
                     ui.active.store(false, Ordering::Release);
                     winit::platform::android::set_native_text_input_active(false);

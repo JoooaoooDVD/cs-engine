@@ -160,11 +160,52 @@ fn pending(env: &mut JNIEnv<'_>, values: &JObject<'_>, value: i32) -> jni::error
     Ok(())
 }
 fn write(request: Request) -> Result<String> {
+    let Request {
+        vm,
+        activity,
+        resolver,
+        sdk,
+        legacy_dir,
+        file,
+        report,
+    } = request;
+    let mut env = match vm.attach_current_thread() {
+        Ok(env) => env,
+        Err(e) => {
+            std::mem::forget(activity);
+            std::mem::forget(resolver);
+            return Err(e.into());
+        }
+    };
+    let out = write_attached(
+        &mut env,
+        &activity,
+        &resolver,
+        sdk,
+        legacy_dir.as_deref(),
+        &file,
+        report,
+    );
+    // Drop GlobalRefs while this thread is still attached to the JVM.
+    drop(activity);
+    drop(resolver);
+    drop(env);
+    out
+}
+
+fn write_attached(
+    env: &mut JNIEnv<'_>,
+    activity: &GlobalRef,
+    resolver: &GlobalRef,
+    sdk: i32,
+    legacy_dir: Option<&Path>,
+    file: &Path,
+    report: bool,
+) -> Result<String> {
     use std::os::fd::FromRawFd;
-    let mut env = request.vm.attach_current_thread()?;
-    if request.sdk <= 28 {
+    if sdk <= 28 {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-        while !permission(&mut env, request.activity.as_obj())? {
+        while !permission(env, activity.as_obj())? {
             if std::time::Instant::now() >= deadline {
                 PERMISSION_PENDING.store(false, Ordering::Relaxed);
                 return Err(
@@ -176,9 +217,8 @@ fn write(request: Request) -> Result<String> {
         }
         PERMISSION_PENDING.store(false, Ordering::Relaxed);
     }
-    let mut input = std::fs::File::open(&request.file)?;
-    let name = request
-        .file
+    let mut input = std::fs::File::open(file)?;
+    let name = file
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("Invalid screenshot name")?;
@@ -186,30 +226,30 @@ fn write(request: Request) -> Result<String> {
     let mut reserved_legacy: Option<PathBuf> = None;
     let result = (|| -> Result<String> {
         let values = env.new_object("android/content/ContentValues", "()V", &[])?;
-        put(&mut env, &values, "_display_name", name)?;
+        put(env, &values, "_display_name", name)?;
         put(
-            &mut env,
+            env,
             &values,
             "mime_type",
-            if request.report {
+            if report {
                 "application/x-ndjson"
             } else {
                 "image/png"
             },
         )?;
-        if request.sdk >= 29 {
+        if sdk >= 29 {
             put(
-                &mut env,
+                env,
                 &values,
                 "relative_path",
-                if request.report {
+                if report {
                     "Download/HorizonAndroid"
                 } else {
                     "Pictures/HorizonAndroid"
                 },
             )?;
-            pending(&mut env, &values, 1)?;
-        } else if let Some(dir) = &request.legacy_dir {
+            pending(env, &values, 1)?;
+        } else if let Some(dir) = legacy_dir {
             std::fs::create_dir_all(dir)?;
             let mut output = dir.join(name);
             for n in 1.. {
@@ -227,28 +267,20 @@ fn write(request: Request) -> Result<String> {
                 }
                 output = dir.join(format!(
                     "{}_{n}.{}",
-                    request
-                        .file
-                        .file_stem()
-                        .unwrap_or_default()
-                        .to_string_lossy(),
-                    request
-                        .file
-                        .extension()
-                        .unwrap_or_default()
-                        .to_string_lossy()
+                    file.file_stem().unwrap_or_default().to_string_lossy(),
+                    file.extension().unwrap_or_default().to_string_lossy()
                 ));
             }
-            put(&mut env, &values, "_data", &output.to_string_lossy())?;
+            put(env, &values, "_data", &output.to_string_lossy())?;
         }
-        let images = if request.report && request.sdk >= 29 {
+        let images = if report && sdk >= 29 {
             env.get_static_field(
                 "android/provider/MediaStore$Downloads",
                 "EXTERNAL_CONTENT_URI",
                 "Landroid/net/Uri;",
             )?
             .l()?
-        } else if request.report {
+        } else if report {
             let volume = JObject::from(env.new_string("external")?);
             env.call_static_method(
                 "android/provider/MediaStore$Files",
@@ -267,7 +299,7 @@ fn write(request: Request) -> Result<String> {
         };
         row = env
             .call_method(
-                request.resolver.as_obj(),
+                resolver.as_obj(),
                 "insert",
                 "(Landroid/net/Uri;Landroid/content/ContentValues;)Landroid/net/Uri;",
                 &[JValue::Object(&images), JValue::Object(&values)],
@@ -279,7 +311,7 @@ fn write(request: Request) -> Result<String> {
         let mode = JObject::from(env.new_string("w")?);
         let fd = env
             .call_method(
-                request.resolver.as_obj(),
+                resolver.as_obj(),
                 "openFileDescriptor",
                 "(Landroid/net/Uri;Ljava/lang/String;)Landroid/os/ParcelFileDescriptor;",
                 &[JValue::Object(&row), JValue::Object(&mode)],
@@ -294,19 +326,19 @@ fn write(request: Request) -> Result<String> {
         std::io::copy(&mut input, &mut output)?;
         output.sync_all()?;
         drop(output);
-        if request.sdk >= 29 {
+        if sdk >= 29 {
             let published = env.new_object("android/content/ContentValues", "()V", &[])?;
-            pending(&mut env, &published, 0)?;
-            env.call_method(request.resolver.as_obj(),"update","(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I",&[JValue::Object(&row),JValue::Object(&published),JValue::Object(&JObject::null()),JValue::Object(&JObject::null())])?;
+            pending(env, &published, 0)?;
+            env.call_method(resolver.as_obj(),"update","(Landroid/net/Uri;Landroid/content/ContentValues;Ljava/lang/String;[Ljava/lang/String;)I",&[JValue::Object(&row),JValue::Object(&published),JValue::Object(&JObject::null()),JValue::Object(&JObject::null())])?;
         }
         Ok(format!(
             "{} saved to {}/HorizonAndroid/{name}",
-            if request.report {
+            if report {
                 "Performance report"
             } else {
                 "Screenshot"
             },
-            if request.report {
+            if report {
                 "Download"
             } else {
                 "Pictures"
@@ -316,7 +348,7 @@ fn write(request: Request) -> Result<String> {
     if result.is_err() && !row.is_null() {
         let _ = env.exception_clear();
         let _ = env.call_method(
-            request.resolver.as_obj(),
+            resolver.as_obj(),
             "delete",
             "(Landroid/net/Uri;Ljava/lang/String;[Ljava/lang/String;)I",
             &[
