@@ -128,6 +128,10 @@ impl<'a> Reader<'a> {
     pub fn u128(&mut self) -> Result<u128, WireError> {
         Ok(u128::from_le_bytes(self.take(16)?.try_into().unwrap()))
     }
+    /// Raw bytes, checked against the buffer.
+    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], WireError> {
+        self.take(n)
+    }
     pub fn str(&mut self) -> Result<&'a str, WireError> {
         let n = self.u32()? as usize;
         std::str::from_utf8(self.take(n)?).map_err(|_| WireError::Utf8)

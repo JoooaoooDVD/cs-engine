@@ -24,6 +24,14 @@ pub(super) fn serve(
         "DrawContext::text_width" => text_width(caller, &mut r, reply),
         "DrawContext::fill" => fill(caller, &mut r),
         "DrawContext::fill_gradient" => gradient(caller, &mut r),
+        "DrawContext::sprite" => sprite(caller, &mut r, reply),
+        // No arbitrary item icons here yet; the contract's "unknown item"
+        // answer, which a preview skips cleanly.
+        "DrawContext::item" => {
+            let _ = (r.str(), r.f32(), r.f32(), r.f32());
+            reply.bool(false);
+            Ok(())
+        }
         "DrawContext::push_clip" => clip(caller, &mut r),
         "DrawContext::pop_clip" => ok_op(caller, DrawOp::PopClip),
         "DrawContext::push_translation" => translation(caller, &mut r, true),
@@ -64,6 +72,36 @@ fn with_cx(
     if let Some(cx) = &mut state.cx {
         f(cx.as_mut());
     }
+    Ok(())
+}
+
+fn f32x4(r: &mut Reader<'_>) -> Result<[f32; 4], WireError> {
+    Ok([r.f32()?, r.f32()?, r.f32()?, r.f32()?])
+}
+
+fn sprite(
+    caller: &mut Caller<'_, State>,
+    r: &mut Reader<'_>,
+    reply: &mut Writer,
+) -> Result<(), WireError> {
+    let name = r.str()?.to_owned();
+    let src = f32x4(r)?;
+    let dst = f32x4(r)?;
+    let tint = match r.u8()? {
+        0 => None,
+        1 => Some(r.u32()?),
+        t => return Err(WireError::Tag(u32::from(t))),
+    };
+    with_cx(caller, |cx| {
+        cx.draw(DrawOp::Sprite {
+            name,
+            src,
+            dst,
+            tint,
+        });
+    })?;
+    // The compositor skips a name the atlas lacks; the layout keeps its box.
+    reply.bool(true);
     Ok(())
 }
 

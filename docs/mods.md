@@ -39,17 +39,30 @@ a Horizon SDK guest (manifest `api = "0.2"`). CS Engine runs both guest ABIs:
   newer builds (AppleSkin+, Better Ping Display, Show the Lyrics…). The engine
   links the guest against the shared std member it carries
   (`crates/horizon-mods/wasm-std/`, provenance in `PROVENANCE.md`) and speaks
-  the Wire transport. This host is deliberately a **HUD host**: client/server
-  ticks, `gui_render_post` drawing, and the player list's latency column
-  (`tab_list_latency_width` / `tab_list_latency_draw`). Reads cover the local
-  player (`Host::player`, `Backend::player_food`). A call it does not implement
-  is logged once (`call … is not implemented by this CS Engine host yet`) and
-  answers nothing; a mod that needed the value stops with its own error on the
-  Mods page — never a silent wrong answer. `CS_WASM2_TIMING=1` logs load times.
+  the Wire transport. This host is deliberately a **HUD host**: client ticks,
+  `render_gui_post` corners, the `gui_layer_pre`/`gui_layer_post` layer hooks
+  (player list, health/food rows), `health_hud` replacement draws, and the
+  player list's latency column (`tab_list_latency_width` /
+  `tab_list_latency_draw`). Reads cover the local player and living ref
+  (`ClientHost::local_player`, `Host::living`, `Backend::player_food`, game
+  mode), tab entries, the profile's options (`setting_bool`/`setting_f64`…),
+  held keys, pause/HUD state, and wall-clock millis. Drawing covers text,
+  fills, gradients, clips, translations and sprites (region, stretch, tint).
+  `register_runtime_sprites` PNGs (GUI atlas, ≤256², eight pages) stitch into
+  reserved atlas pages, so a mod's own icons draw under their namespaced ids.
+  `ConfigFiles` reads/writes each mod's own folder under the profile's
+  `config/<id>/`, with upstream's relative-path and symlink checks. A call it
+  does not implement is logged once (`call … is not implemented by this CS
+  Engine host yet`) and answers nothing; a mod that needed the value stops
+  with its own error on the Mods page — never a silent wrong answer.
+  `CS_WASM2_TIMING=1` logs load times; `CS_WASM2_CACHE` overrides the cache
+  root.
 
 Both ABIs share the Mods page, the on/off switches and the stopped-with-reason
-row. The first code-mod start compiles the std member once per game run
-(seconds on a phone); every later mod reuses it.
+row. A guest's compile takes about a minute on a phone, paid **once**: the
+compiled module is cached under the profile's `.horizon-cache/wasm/` when
+that directory is private to the app (ownership and mode checked on every
+load — on shared storage the cache stays off and every start recompiles).
 
 ## Making a content mod
 

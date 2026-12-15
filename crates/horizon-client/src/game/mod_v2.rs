@@ -17,6 +17,7 @@ impl Game<'_> {
     }
     pub(super) fn v2_layer_pre(&mut self, _: &str, _: &mut HudBatch, _: &mut bool) {}
     pub(super) fn v2_layer_post(&mut self, _: &str, _: &mut HudBatch) {}
+    pub(super) fn register_v2_sprites(&mut self) {}
     pub(super) fn v2_health_hud(
         &mut self,
         _: &horizon_client::hud_layout::HealthInputs,
@@ -160,6 +161,8 @@ impl Game<'_> {
         batch: &mut HudBatch,
         corners: &mut horizon_client::extras_hud::Corners,
     ) {
+        // The runtime-sprite pages ride the next frame's uploads.
+        batch.patches.append(&mut self.mods.v2_sprite_patches);
         if !self.mods.mods.v2_wants("render_gui_post") {
             return;
         }
@@ -225,6 +228,72 @@ impl Game<'_> {
             self.paint_v2(batch, &ops.borrow());
         }
         self.show_mod_output();
+    }
+
+    /// `register_runtime_sprites`, once after the mods start: each GUI PNG
+    /// gets a reserved atlas page, its pixels uploaded with the next frame,
+    /// and its namespaced id entered beside the vanilla sprites.
+    pub(super) fn register_v2_sprites(&mut self) {
+        if !self.mods.mods.v2_wants("register_runtime_sprites") {
+            return;
+        }
+        let data = Arc::new(self.v2_data());
+        // RegistrationContext: no instance directory, a Client runtime at
+        // this game version, no startup screen; then the empty collection.
+        let mut input = Writer::default();
+        input.u8(0);
+        input.u8(1);
+        input.u32(0); // Dist::Client
+        input.str("26.3");
+        input.str(env!("CARGO_PKG_VERSION"));
+        input.bool(false);
+        input.u8(0);
+        input.list(0);
+        let answers = self
+            .mods
+            .mods
+            .v2_invoke("register_runtime_sprites", &input.0, &mut |id| {
+                Some(Box::new(V2Ctx::new(id, &data)))
+            });
+        for (id, reply) in answers {
+            for (name, w, h, rgba) in super::mod_v2_draw::runtime_sprites(&reply) {
+                let slot = self.mods.v2_sprite_next;
+                let key = format!("horizon/mod-sprite{slot}");
+                let Some(rect) = self.gui.atlas.sprites.get(&key).copied() else {
+                    log::warn!("Horizon: {id}: no free runtime-sprite page for {name}");
+                    break;
+                };
+                let (aw, ah) = (self.gui.atlas.width as f32, self.gui.atlas.height as f32);
+                // A clear page with the PNG at its top left.
+                let mut page = vec![0u8; 256 * 256 * 4];
+                for row in 0..h as usize {
+                    let src = row * w as usize * 4;
+                    let dst = row * 256 * 4;
+                    page[dst..dst + w as usize * 4]
+                        .copy_from_slice(&rgba[src..src + w as usize * 4]);
+                }
+                self.mods.v2_sprite_patches.push(horizon_client::font::Patch {
+                    x: (rect.u0 * aw).round() as u32,
+                    y: (rect.v0 * ah).round() as u32,
+                    width: 256,
+                    height: 256,
+                    rgba: page,
+                });
+                self.gui.atlas.sprites.insert(
+                    name.clone(),
+                    horizon_client::hud::Rect {
+                        u0: rect.u0,
+                        v0: rect.v0,
+                        u1: rect.u0 + w as f32 / aw,
+                        v1: rect.v0 + h as f32 / ah,
+                        w,
+                        h,
+                    },
+                );
+                self.mods.v2_sprite_next += 1;
+                log::info!("Horizon: {id} sprite {name} ({w}x{h}) on page {slot}");
+            }
+        }
     }
 
     /// `health_hud`: the mod may answer every row (armour, hearts, food,

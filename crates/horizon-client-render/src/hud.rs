@@ -94,6 +94,8 @@ pub const MAX_ATLAS_SIZE: u32 = 16384;
 /// framed maps, so the pool holds a wall; too few slots re-upload every map
 /// every frame. 26.3's `MapTextureManager` keeps a texture per map instead.
 pub const MAP_SLOTS: usize = 256;
+/// Runtime-sprite pages the wasm mods may fill (one PNG each, ≤256²).
+pub const MOD_SPRITE_SLOTS: usize = 8;
 /// The atlas slot the minimap extra draws into.
 pub const MINIMAP_SPRITE: &str = "horizon/minimap";
 /// Atlas slots for downloaded player skins (`skins/<sha1>`), 64x64 each.
@@ -365,6 +367,15 @@ impl HudAtlas {
     fn slots(images: &mut Vec<PackedImage>, trim: (u32, u32)) {
         for i in 0..MAP_SLOTS {
             images.push((format!("horizon/map{i}"), 128, 128, vec![0; 128 * 128 * 4]));
+        }
+        // Pages for the new-ABI mods' runtime sprites (register_runtime_sprites).
+        for i in 0..MOD_SPRITE_SLOTS {
+            images.push((
+                format!("horizon/mod-sprite{i}"),
+                256,
+                256,
+                vec![0; 256 * 256 * 4],
+            ));
         }
         // The minimap extra's image (game/extras.rs).
         images.push((

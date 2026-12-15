@@ -43,6 +43,12 @@ pub(super) struct ModsState {
     /// Capability `input`: a claimed item's use while the button is down.
     #[cfg(feature = "mods")]
     pub(super) using: Option<super::mod_input::ModUse>,
+    /// The wasm mods' sprite pages, uploaded with the next HUD frame.
+    #[cfg(feature = "mods")]
+    pub(super) v2_sprite_patches: Vec<horizon_client::font::Patch>,
+    /// The next free runtime-sprite page.
+    #[cfg(feature = "mods")]
+    pub(super) v2_sprite_next: usize,
     /// Capability `render`'s camera shakes.
     #[cfg(feature = "mods")]
     pub(super) shake: super::mod_render::Shake,
@@ -393,6 +399,7 @@ impl Game<'_> {
         self.mods.recipes = None;
         self.list_mods();
         self.sync_mod_commands();
+        self.register_v2_sprites();
         self.show_mod_output();
     }
     /// Which mods this game runs: a server the server mods, the window

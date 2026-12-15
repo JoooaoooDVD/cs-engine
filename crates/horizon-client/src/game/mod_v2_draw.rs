@@ -254,3 +254,37 @@ fn tag_skip(r: &mut Reader<'_>, depth: usize) -> Result<(), WireError> {
         t => Err(WireError::Tag(t)),
     }
 }
+/// One accepted `RuntimeSprite`: its namespaced id and decoded RGBA pixels.
+/// The vocabulary's rules — GUI atlas only, a static PNG at most 256×256 and
+/// 256 KiB — enforced here; a bad entry is skipped, never fatal.
+pub(super) fn runtime_sprites(reply: &[u8]) -> Vec<(String, u32, u32, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut r = Reader::new(reply);
+    let Ok(n) = r.list(16) else { return out };
+    for _ in 0..n.min(128) {
+        let Ok(atlas) = r.u32() else { break };
+        let (Ok(ns), Ok(path)) = (r.str(), r.str()) else { break };
+        let Ok(len) = r.list(1) else { break };
+        let Ok(png) = r.bytes(len) else { break };
+        // TextureAtlas::Gui only; blocks live in their own arrays.
+        if atlas != 1 {
+            continue;
+        }
+        let name = format!("{ns}:{path}");
+        if ns.is_empty() || path.is_empty() || len > 256 * 1024 {
+            log::warn!("Horizon: runtime sprite {name} refused (id or size)");
+            continue;
+        }
+        match decode_png(png) {
+            Some((w, h, rgba)) => out.push((name, w, h, rgba)),
+            None => log::warn!("Horizon: runtime sprite {name} is not a static ≤256² PNG"),
+        }
+    }
+    out
+}
+
+fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let (w, h, rgba) = horizon_client::hud::decode_bytes(bytes).ok()?;
+    (w > 0 && h > 0 && w <= 256 && h <= 256 && rgba.len() == (w * h * 4) as usize)
+        .then_some((w, h, rgba))
+}
